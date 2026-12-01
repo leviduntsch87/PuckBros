@@ -190,7 +190,7 @@ export class Puck {
       }
     }
 
-    this.collideGoals(px, py, pz);
+    this.collideGoals(px, py, pz, h);
 
     // goalies (sphere-based bodies)
     for (const gk of world.goalies) {
@@ -230,7 +230,7 @@ export class Puck {
     }
   }
 
-  collideGoals(px, py, pz) {
+  collideGoals(px, py, pz, h) {
     const r = PUCK.R;
     for (const s of [-1, 1]) {
       const gx = s * RINK.GOAL_X;
@@ -281,10 +281,11 @@ export class Puck {
       const u = s * this.x; // distance past center towards this goal
       const inBox = u > RINK.GOAL_X && u < RINK.GOAL_X + GOAL.DEPTH && Math.abs(this.z) < GOAL.HW && this.y < GOAL.H;
       if (this.inNet === s) {
-        // inside the net: the mesh absorbs energy, keep it inside
-        this.vx *= 0.9;
-        this.vz *= 0.9;
-        this.vy *= 0.9;
+        // inside the net: the mesh absorbs energy (time-based, so it does not depend
+        // on how many sub-steps a fast puck uses) and keeps the puck inside
+        const k = Math.exp(-h * 3);
+        this.vx *= k;
+        this.vz *= k;
         if (u > RINK.GOAL_X + GOAL.DEPTH - r) {
           this.x = s * (RINK.GOAL_X + GOAL.DEPTH - r);
           this.vx = -this.vx * 0.1;
@@ -297,11 +298,12 @@ export class Puck {
           this.y = GOAL.H - r;
           this.vy = 0;
         }
-        if (u < RINK.GOAL_X + r) {
-          this.x = s * (RINK.GOAL_X + r);
-          this.vx = 0;
+        // once in, it stays in: make sure the whole puck is over the line
+        if (u < RINK.GOAL_X + r + 0.01) {
+          this.x = s * (RINK.GOAL_X + r + 0.01);
+          if (s * this.vx < 0) this.vx = 0;
         }
-        if (u > RINK.GOAL_X + r) this.events.push({ type: 'goalline', side: s });
+        this.events.push({ type: 'goalline', side: s });
         continue;
       }
       if (!inBox) continue;

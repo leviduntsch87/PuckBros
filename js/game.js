@@ -518,6 +518,7 @@ export class Game {
     this.so.shooter = shooter;
     this.so.shotTaken = false;
     this.so.attemptT = 0;
+    this.so.hitPost = false;
     this.so.endT = 0;
     if (team === this.userTeam) this.setControl(shooter);
     else this.setControl(this.goalies[this.userTeam]);
@@ -545,7 +546,7 @@ export class Game {
       this.message('SCORES!', `${this.teams[team].short} #${so.shooter.number}`, '#69f0ae', 2.2);
     } else {
       this.sound('whistle');
-      this.message('NO GOAL', this.lastSaveText || 'Saved!', '#ff8a80', 2.2);
+      this.message('NO GOAL', this.lastSaveText || (this.so.hitPost ? 'Off the post!' : 'Missed the net'), '#ff8a80', 2.2);
     }
     this.lastSaveText = '';
 
@@ -643,7 +644,7 @@ export class Game {
       // aim: lateral input picks the post, charge picks the height
       const p = c.charge;
       if (ui.shoot || c.charge > 0) {
-        inp.aim = { z: Math.abs(mz) > 0.35 ? Math.sign(mz) * 0.68 : (this.goalieDefending(c.team).z > 0 ? -0.6 : 0.6), y: 0.1 + p * 0.95 };
+        inp.aim = { z: Math.abs(mz) > 0.35 ? Math.sign(mz) * 0.52 : (this.goalieDefending(c.team).z > 0 ? -0.5 : 0.5), y: Math.min(0.9, 0.1 + p * 0.85) };
       }
       inp.check = inp.poke = false;
     } else {
@@ -1094,6 +1095,7 @@ export class Game {
       if (e.type === 'boards') this.sound('boards', { power: e.power });
       else if (e.type === 'glass') this.sound('glass', { power: e.power });
       else if (e.type === 'post') {
+        if (this.so) this.so.hitPost = true;
         this.sound('post');
         this.excitement = Math.min(1, this.excitement + 0.5);
         this.message('', 'DING! Off the post!', '#ffd54f', 1.2);

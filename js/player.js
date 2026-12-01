@@ -377,7 +377,7 @@ export class Skater {
     const speed = lerp(20, isSlap ? 46 : 36, Math.pow(power, 1.1)) * sk.shot;
     const v = launchVelocity(puck.x, 0.03, puck.z, tx, ty, tz, speed);
     // accuracy error grows with power and skating speed
-    const err = (0.035 + power * 0.07 + this.speed * 0.004) * (1.25 - sk.acc);
+    const err = (0.02 + power * 0.045 + this.speed * 0.002) * (1.25 - sk.acc) * (this.controlled ? 0.7 : 1);
     const e = rand(-err, err);
     const c = Math.cos(e);
     const s = Math.sin(e);
@@ -566,7 +566,9 @@ export class Goalie {
     if (!this.active) return;
     const game = this.game;
     const puck = game.puck;
-    const sk = this.skill();
+    const base = this.skill();
+    // one-on-one breakaways (shootout / penalty shot) give shooters a fair chance
+    const sk = game.state === 'so_attempt' ? { ...base, react: base.react + 0.04, speed: base.speed * 0.9, move: base.move * 0.9 } : base;
     const s = this.netSide;
     const netX = this.netX;
     this.cooldown = Math.max(0, this.cooldown - dt);

@@ -47,6 +47,10 @@ function limb(radius, mat) {
 
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
+const _xAxis = new THREE.Vector3();
+const _yAxis = new THREE.Vector3();
+const _zAxis = new THREE.Vector3();
+const _basis = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
 const _fwd = new THREE.Vector3(0, 0, 1);
 function placeLimb(m, a, b) {
@@ -556,8 +560,14 @@ export function createGoalieModel(team) {
     strap.position.set(0, 0.3, -0.02);
     pad.add(strap);
     const skate = part(BOX, black, 0.13, 0.12, 0.3);
-    root.add(pad, skate);
-    pads.push({ s, pad, skate });
+    // the pad hangs from a knee pivot so it rotates around the knee like a real leg
+    const knee = new THREE.Group();
+    pad.position.set(0, -0.12, 0.07);
+    pad.scale.set(1.45, 1.1, 1.3);
+    knee.add(pad);
+    const thigh = limb(0.12, pantsM);
+    root.add(knee, skate, thigh);
+    pads.push({ s, knee, skate, thigh });
   }
   const arms = [];
   for (const s of [-1, 1]) {
@@ -626,6 +636,8 @@ export function createGoalieModel(team) {
 
   const v = {
     hip: new THREE.Vector3(),
+    knee: new THREE.Vector3(),
+    ankle: new THREE.Vector3(),
     sh: new THREE.Vector3(),
     elbow: new THREE.Vector3(),
     hand: new THREE.Vector3(),
@@ -650,25 +662,37 @@ export function createGoalieModel(team) {
       head.position.set(0, 0.95, 0.02);
       head.rotation.x = -0.3;
 
-      for (const P of pads) {
-        const k = P.s;
-        // standing: vertical pads in front of legs; butterfly: flared flat on the ice
-        const sx = lerp(k * 0.215, k * 0.52, b);
-        const sy = lerp(0.5, 0.15, b);
-        const sz = lerp(0.1, 0.02, b);
-        P.pad.position.set(sx, sy, sz);
-        P.pad.scale.set(1.45, 1.17, 1.3);
-        P.pad.rotation.set(lerp(0.05, 0.0, b), lerp(0, k * -0.25, b), lerp(0, k * 1.42, b));
-        P.skate.position.set(lerp(k * 0.2, k * 0.75, b), lerp(0.06, 0.08, b), lerp(0.02, -0.1, b));
-        P.skate.rotation.set(0, lerp(0, k * 1.2, b), 0);
-      }
-
       const toRoot = (out, x, y, z) => {
         const lean = pelvis.rotation.x;
         const c = Math.cos(lean);
         const s = Math.sin(lean);
         return out.set(x, hipH - 0.02 + y * c - z * s, y * s + z * c);
       };
+
+      // Legs. Standing: knees bent forward over the skates. Butterfly: knees drop
+      // forward and together onto the ice while the shins rotate out to the sides,
+      // so each pad pivots around its knee and seals the ice.
+      // The knee travels on an arc (forward, then down) for a natural drop.
+      const arc = Math.sin(b * Math.PI) * 0.12;
+      for (const P of pads) {
+        const k = P.s;
+        v.knee.set(lerp(k * 0.2, k * 0.17, b), lerp(0.5, 0.17, b) + arc * 0.3, lerp(0.16, 0.34, b) + arc);
+        v.ankle.set(lerp(k * 0.21, k * 0.74, b), lerp(0.07, 0.17, b), lerp(0.02, 0.1, b));
+        // pivot basis: Y runs ankle -> knee, Z faces the shooter
+        _yAxis.subVectors(v.knee, v.ankle).normalize();
+        _zAxis.set(0, 0, 1).addScaledVector(_yAxis, -_yAxis.z).normalize();
+        _xAxis.crossVectors(_yAxis, _zAxis);
+        _basis.makeBasis(_xAxis, _yAxis, _zAxis);
+        P.knee.position.copy(v.knee);
+        P.knee.quaternion.setFromRotationMatrix(_basis);
+        // thigh from hip to knee
+        toRoot(v.hip, k * 0.17, -0.06, 0.02);
+        placeLimb(P.thigh, v.hip, v.knee);
+        // skate at the ankle, pointing along the shin's outward direction when down
+        P.skate.position.copy(v.ankle);
+        P.skate.position.y = lerp(0.06, 0.1, b);
+        P.skate.rotation.set(0, Math.atan2(v.ankle.x - v.knee.x, v.ankle.z - v.knee.z) * b, lerp(0, -k * 1.2, b));
+      }
       glove.position.set(gk.glove.lx * S, gk.glove.ly * S, gk.glove.lz * S);
       glove.rotation.set(0, 0.3, 0);
       blocker.position.set(gk.blocker.lx * S, gk.blocker.ly * S, gk.blocker.lz * S);
