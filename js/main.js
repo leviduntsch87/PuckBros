@@ -276,7 +276,7 @@ const hooks = {
     const youWin = w === g.userTeam;
     $('sumTitle').textContent = (youWin ? 'VICTORY! ' : 'DEFEAT — ') + g.teams[w].name + ' win' + (g.period === 4 ? ' in OT' : so ? ' in a shootout' : '');
     $('sumScore').innerHTML = scoreHtml(g);
-    let body = goalLogHtml(g);
+    let body = g.settings.mode === 'shootout' ? '' : goalLogHtml(g);
     if (g.so) {
       const r = g.so.results;
       body += `<div class="goal-log">Shootout: ${g.teams[0].short} ${r[0].map((x) => (x ? '●' : '○')).join(' ')} &nbsp; ${g.teams[1].short} ${r[1].map((x) => (x ? '●' : '○')).join(' ')}</div>`;
@@ -387,8 +387,8 @@ function updateCamera(dt) {
     } else if (mode === 1) {
       if (c && c.isGoalie) {
         const s = c.netSide;
-        tgtPos.set(s * (RINK.GOAL_X + 6), 4.2, c.z * 0.3);
-        tgtLook.set(s * (RINK.GOAL_X - 10), 0.4, p.z * 0.4);
+        tgtPos.set(s * (RINK.GOAL_X + 4.5), 4.6, c.z * 0.5);
+        tgtLook.set(s * (RINK.GOAL_X - 5.5), 0, c.z * 0.5 + (p.z - c.z) * 0.2);
       } else {
         const who = c && c.visible ? c : p;
         const a = game.attackDir[game.userTeam];
