@@ -821,17 +821,24 @@ export class Game {
         x += c.nx * c.pen;
         z += c.nz * c.pen;
       }
-      puck.vx = (x - puck.x) / h;
-      puck.vz = (z - puck.z) / h;
-      if (Math.hypot(puck.vx, puck.vz) > 25) {
+      // the puck glides onto the blade instead of snapping to it
+      const follow = 1 - Math.exp(-h * 28);
+      // carry it with the skater, then ease the remaining gap to the blade
+      const cx = puck.x + sk.vx * h;
+      const cz = puck.z + sk.vz * h;
+      const nx = cx + (x - cx) * follow;
+      const nz = cz + (z - cz) * follow;
+      puck.vx = (nx - puck.x) / h;
+      puck.vz = (nz - puck.z) / h;
+      if (Math.hypot(puck.vx - sk.vx, puck.vz - sk.vz) > 12) {
         puck.vx = sk.vx;
         puck.vz = sk.vz;
       }
-      puck.x = x;
-      puck.z = z;
+      puck.x = nx;
+      puck.z = nz;
       puck.y = 0;
       puck.vy = 0;
-      puck.rot += h * 4;
+      puck.rot += h * (2 + sk.speed * 0.6);
     } else if (!puck.goalieHolder) {
       puck.step(h, this);
     }

@@ -26,8 +26,8 @@ export const DOTS = {
 };
 
 export const PUCK = {
-  R: 0.05,          // a bit bigger than regulation (3 in) for readability
-  H: 0.032,
+  R: 0.0875,        // oversized (vs 3 in regulation) so it is easy to see and handle
+  H: 0.05,
   MASS: 0.17,
   ICE_DECEL: 0.38,  // kinetic friction (~mu 0.04)
   AIR_DRAG: 0.0016, // quadratic drag coefficient

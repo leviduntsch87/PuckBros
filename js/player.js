@@ -259,11 +259,13 @@ export class Skater {
     let lz = 0.86;
     let ly = 0.02;
     if (hasPuck) {
-      // stickhandling: puck slides side to side
-      const sp = Math.min(this.speed, 8);
-      const dangle = 0.18 + (this.controlled ? 0.05 : 0);
-      lx = this.side * 0.12 + Math.sin(t * (5 + sp * 0.4) + this.idx) * dangle;
-      lz = 0.82 + Math.cos(t * 3.1) * 0.04;
+      // stickhandling: smooth side-to-side dribble. The phase is accumulated so
+      // changes in skating speed never make the puck jump.
+      const sp = Math.min(this.speed, 10);
+      this.anim.dangle = (this.anim.dangle || 0) + dt * (3.2 + sp * 0.22);
+      const amp = 0.13 * (1 - Math.min(1, sp / 14) * 0.4);
+      lx = this.side * 0.1 + Math.sin(this.anim.dangle) * amp;
+      lz = 0.84 + Math.sin(this.anim.dangle * 2) * 0.03;
     }
     if (this.pokeT > 0) {
       const k = Math.sin((this.pokeT / 0.32) * Math.PI);
@@ -278,7 +280,7 @@ export class Skater {
     lz += f * 0.45;
     ly += f * 0.5;
     lx -= this.side * f * 0.3;
-    const k = Math.min(1, dt * 22);
+    const k = 1 - Math.exp(-dt * 16);
     this.blade.lx = lerp(this.blade.lx, lx, k);
     this.blade.lz = lerp(this.blade.lz, lz, k);
     this.blade.ly = lerp(this.blade.ly, ly, k);

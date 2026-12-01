@@ -704,14 +704,14 @@ export function createPuckModel() {
   g.add(m);
   // glow ring to make the puck readable from the broadcast camera
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.075, 0.12, 24),
+    new THREE.RingGeometry(PUCK.R * 1.5, PUCK.R * 2.4, 28),
     new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.003;
   g.add(ring);
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.065, 16),
+    new THREE.CircleGeometry(PUCK.R * 1.3, 18),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false })
   );
   shadow.rotation.x = -Math.PI / 2;
