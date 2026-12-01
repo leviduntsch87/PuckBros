@@ -157,7 +157,7 @@ export class Skater {
           let dvx = mx * maxB - this.vx;
           let dvz = mz * maxB - this.vz;
           const dl = Math.hypot(dvx, dvz);
-          const acc = 4.4 * sk.accel * dt;
+          const acc = 5.4 * sk.accel * dt;
           if (dl > acc) {
             dvx *= acc / dl;
             dvz *= acc / dl;
@@ -191,7 +191,7 @@ export class Skater {
           const fwd = this.vx * fx + this.vz * fz;
           const target = maxF * mag;
           if (fwd < target) {
-            const acc = (sprinting ? 6.3 : 4.7) * sk.accel * (1 - 0.65 * Math.max(0, fwd) / maxF);
+            const acc = (sprinting ? 7.6 : 5.8) * sk.accel * (1 - 0.65 * Math.max(0, fwd) / maxF);
             this.vx += fx * acc * dt;
             this.vz += fz * acc * dt;
             this.anim.accel = Math.min(1, this.anim.accel + dt * 6);

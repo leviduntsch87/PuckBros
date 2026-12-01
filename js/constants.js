@@ -26,8 +26,8 @@ export const DOTS = {
 };
 
 export const PUCK = {
-  R: 0.038,         // 3 in diameter
-  H: 0.0254,        // 1 in thick
+  R: 0.05,          // a bit bigger than regulation (3 in) for readability
+  H: 0.032,
   MASS: 0.17,
   ICE_DECEL: 0.38,  // kinetic friction (~mu 0.04)
   AIR_DRAG: 0.0016, // quadratic drag coefficient
@@ -37,10 +37,10 @@ export const PUCK = {
 export const SKATER = {
   R: 0.42,
   MASS: 88,
-  WALK: 7.0,        // cruising top speed (m/s)
-  SPRINT: 9.6,      // sprint top speed
-  BACK: 5.4,        // backwards top speed
-  BACK_SPRINT: 6.6,
+  WALK: 8.6,        // cruising top speed (m/s)
+  SPRINT: 11.6,      // sprint top speed
+  BACK: 6.6,        // backwards top speed
+  BACK_SPRINT: 8.0,
 };
 
 export const G = 9.81;

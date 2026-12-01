@@ -28,7 +28,7 @@ Then open http://localhost:8000. It also works as-is on GitHub Pages.
 - A scoreboard shows shots on goal, penalty clocks, and power plays. There is also a center-hung jumbotron and goal/assist tracking with a box score.
 
 ## Physics
-- Skating has acceleration, edge carving (sharper turns at low speed), sprinting that uses stamina, backward skating with your facing locked, and hockey stops with ice spray.
+- Skating has acceleration, edge carving (sharper turns at low speed; top speed about 8.6 m/s, or 11.6 sprinting), sprinting that uses stamina, backward skating with your facing locked, and hockey stops with ice spray.
 - The puck has ice friction, air drag, gravity, and bounces off the boards, glass, posts, and crossbar. Shots are aimed ballistically.
 - Players collide with each other using momentum, so body checks can knock players down.
 - Goalies are built from collision spheres for the pads, glove, blocker, body, and stick. They react to the shot's predicted path, can drop into the butterfly, catch the puck with the glove, and give up rebounds.

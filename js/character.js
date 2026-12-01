@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import { clamp, lerp } from './constants.js';
+import { clamp, lerp, PUCK } from './constants.js';
 
 // Cel-shaded cartoon characters built from primitives and animated procedurally.
 // Local frame of every character: +Z is forward, +X is the character's left, Y up.
@@ -179,15 +179,15 @@ export function createSkaterModel(team, number, leftShot) {
   const pelvis = new THREE.Group();
   root.add(pelvis);
   // padded breezers with side stripes and hip pads
-  const pants = part(SPHERE, pantsM, 0.33, 0.25, 0.26);
+  const pants = part(SPHERE, pantsM, 0.3, 0.24, 0.24);
   pants.position.y = -0.01;
   pelvis.add(pants);
   for (const s of [-1, 1]) {
-    const hipPad = part(SPHERE, pantsM, 0.1, 0.16, 0.15);
-    hipPad.position.set(s * 0.29, -0.03, 0);
+    const hipPad = part(SPHERE, pantsM, 0.07, 0.14, 0.13);
+    hipPad.position.set(s * 0.26, -0.03, 0);
     pelvis.add(hipPad);
     const pStripe = part(BOX, trimM, 0.02, 0.32, 0.07, 0);
-    pStripe.position.set(s * 0.33, -0.06, 0);
+    pStripe.position.set(s * 0.3, -0.06, 0);
     pelvis.add(pStripe);
   }
   const belt = part(CYL, pantsM, 0.31, 0.05, 0.25, 0);
@@ -197,7 +197,7 @@ export function createSkaterModel(team, number, leftShot) {
   const torso = part(SPHERE, jersey, 0.36, 0.41, 0.29);
   torso.position.y = 0.42;
   pelvis.add(torso);
-  const chestPad = part(SPHERE, jersey, 0.3, 0.22, 0.25);
+  const chestPad = part(SPHERE, jersey, 0.27, 0.2, 0.22);
   chestPad.position.set(0, 0.55, 0.06);
   pelvis.add(chestPad);
   // collar
@@ -217,12 +217,12 @@ export function createSkaterModel(team, number, leftShot) {
   pelvis.add(stripe2);
   // big shoulder caps with yoke stripe
   for (const s of [-1, 1]) {
-    const sh = part(SPHERE, jersey, 0.2, 0.15, 0.2);
-    sh.position.set(s * 0.29, 0.64, 0);
+    const sh = part(SPHERE, jersey, 0.15, 0.12, 0.16);
+    sh.position.set(s * 0.27, 0.64, 0);
     sh.rotation.z = s * -0.3;
     pelvis.add(sh);
-    const yoke = part(SPHERE, trimM, 0.203, 0.04, 0.203, 0);
-    yoke.position.set(s * 0.29, 0.6, 0);
+    const yoke = part(SPHERE, trimM, 0.153, 0.035, 0.163, 0);
+    yoke.position.set(s * 0.27, 0.6, 0);
     yoke.rotation.z = s * -0.3;
     pelvis.add(yoke);
   }
@@ -240,11 +240,11 @@ export function createSkaterModel(team, number, leftShot) {
 
   const legs = [];
   for (const s of [-1, 1]) {
-    const thigh = limb(0.125, pantsM); // baggy breezer leg
+    const thigh = limb(0.11, pantsM); // baggy breezer leg
     const shin = limb(0.095, jersey); // sock over the shin guard
     const sock = limb(0.098, trimM);
     const sock2 = limb(0.099, pantsM);
-    const knee = part(SPHERE, jersey, 0.115, 0.11, 0.12); // knee cap of the shin guard
+    const knee = part(SPHERE, jersey, 0.095, 0.095, 0.1); // knee cap of the shin guard
     // skate: boot, toe cap, tongue, white holder, steel runner
     const boot = new THREE.Group();
     const shell = part(BOX, black, 0.12, 0.13, 0.24, 1.1);
@@ -271,8 +271,8 @@ export function createSkaterModel(team, number, leftShot) {
   for (const s of [-1, 1]) {
     const upper = limb(0.085, jersey);
     const fore = limb(0.075, jersey);
-    const elbowPad = part(SPHERE, jersey, 0.095, 0.095, 0.095);
-    const elbowStripe = part(SPHERE, trimM, 0.097, 0.03, 0.097, 0);
+    const elbowPad = part(SPHERE, jersey, 0.078, 0.078, 0.078);
+    const elbowStripe = part(SPHERE, trimM, 0.08, 0.025, 0.08, 0);
     elbowPad.add(elbowStripe);
     elbowStripe.scale.set(1.02, 0.3, 1.02);
     // gauntlet glove: long cuff, padded back-hand, finger rolls, thumb
@@ -494,14 +494,14 @@ export function createGoalieModel(team) {
   pelvis.add(neckGuard);
   for (const s of [-1, 1]) {
     // stacked shoulder floaters
-    const sh = part(SPHERE, jersey, 0.23, 0.17, 0.22);
-    sh.position.set(s * 0.35, 0.64, 0.02);
+    const sh = part(SPHERE, jersey, 0.19, 0.15, 0.19);
+    sh.position.set(s * 0.33, 0.64, 0.02);
     pelvis.add(sh);
-    const sh2 = part(SPHERE, jersey, 0.2, 0.12, 0.2);
-    sh2.position.set(s * 0.42, 0.55, 0.02);
+    const sh2 = part(SPHERE, jersey, 0.16, 0.1, 0.17);
+    sh2.position.set(s * 0.38, 0.55, 0.02);
     pelvis.add(sh2);
-    const shStripe = part(SPHERE, toon(team.trim), 0.205, 0.035, 0.205, 0);
-    shStripe.position.set(s * 0.42, 0.53, 0.02);
+    const shStripe = part(SPHERE, toon(team.trim), 0.165, 0.03, 0.175, 0);
+    shStripe.position.set(s * 0.38, 0.53, 0.02);
     pelvis.add(shStripe);
   }
   const numMat = new THREE.MeshBasicMaterial({ map: numberTexture(1, hex(team.trim), hex(team.secondary)), transparent: true });
@@ -517,37 +517,37 @@ export function createGoalieModel(team) {
   for (const s of [-1, 1]) {
     // leg pad: face, thigh rise, knee stacks, outer roll, ridges, boot break, toe bridge
     const pad = new THREE.Group();
-    const face = part(BOX, padM, 0.27, 0.8, 0.17, 1.05);
+    const face = part(BOX, padM, 0.21, 0.8, 0.14, 1.05);
     pad.add(face);
-    const rise = part(BOX, padTrim, 0.25, 0.14, 0.15, 1.05);
+    const rise = part(BOX, padTrim, 0.19, 0.14, 0.12, 1.05);
     rise.position.set(0, 0.46, -0.01);
     pad.add(rise);
-    for (const [y, w] of [[0.16, 0.2], [0.05, 0.24]]) {
-      const stack = part(BOX, padM, w, 0.1, 0.09, 1.08);
-      stack.position.set(0, y, 0.11);
+    for (const [y, w] of [[0.16, 0.15], [0.05, 0.18]]) {
+      const stack = part(BOX, padM, w, 0.1, 0.07, 1.08);
+      stack.position.set(0, y, 0.09);
       pad.add(stack);
     }
-    const kneeTrim = part(BOX, padTrim, 0.25, 0.03, 0.1, 0);
-    kneeTrim.position.set(0, 0.105, 0.115);
+    const kneeTrim = part(BOX, padTrim, 0.19, 0.03, 0.08, 0);
+    kneeTrim.position.set(0, 0.105, 0.095);
     pad.add(kneeTrim);
-    const roll = part(CYL, padM, 0.05, 0.82, 0.05, 1.08);
-    roll.position.set(s * 0.14, 0.0, 0.05);
+    const roll = part(CYL, padM, 0.038, 0.82, 0.038, 1.08);
+    roll.position.set(s * 0.11, 0.0, 0.04);
     pad.add(roll);
-    const rollStripe = part(CYL, padTrim, 0.052, 0.12, 0.052, 0);
-    rollStripe.position.set(s * 0.14, -0.15, 0.05);
+    const rollStripe = part(CYL, padTrim, 0.04, 0.12, 0.04, 0);
+    rollStripe.position.set(s * 0.11, -0.15, 0.04);
     pad.add(rollStripe);
     for (const y of [-0.06, -0.18, -0.3]) {
-      const ridge = part(BOX, y === -0.18 ? padTrim : padM, 0.25, 0.025, 0.04, 0);
-      ridge.position.set(0, y, 0.095);
+      const ridge = part(BOX, y === -0.18 ? padTrim : padM, 0.19, 0.025, 0.035, 0);
+      ridge.position.set(0, y, 0.08);
       pad.add(ridge);
     }
-    const bootBreak = part(BOX, secM, 0.26, 0.04, 0.18, 0);
+    const bootBreak = part(BOX, secM, 0.2, 0.04, 0.15, 0);
     bootBreak.position.set(0, -0.36, 0.005);
     pad.add(bootBreak);
-    const toeBridge = part(BOX, padM, 0.2, 0.07, 0.12, 1.06);
+    const toeBridge = part(BOX, padM, 0.16, 0.07, 0.1, 1.06);
     toeBridge.position.set(0, -0.42, 0.06);
     pad.add(toeBridge);
-    const strap = part(BOX, black, 0.29, 0.03, 0.16, 0);
+    const strap = part(BOX, black, 0.23, 0.03, 0.15, 0);
     strap.position.set(0, 0.3, -0.02);
     pad.add(strap);
     const skate = part(BOX, black, 0.13, 0.12, 0.3);
@@ -556,10 +556,10 @@ export function createGoalieModel(team) {
   }
   const arms = [];
   for (const s of [-1, 1]) {
-    const upper = limb(0.11, jersey);
-    const fore = limb(0.1, jersey);
-    const elbowPad = part(SPHERE, jersey, 0.12, 0.11, 0.12);
-    const ring = part(SPHERE, toon(team.trim), 0.123, 0.03, 0.123, 0);
+    const upper = limb(0.095, jersey);
+    const fore = limb(0.085, jersey);
+    const elbowPad = part(SPHERE, jersey, 0.1, 0.095, 0.1);
+    const ring = part(SPHERE, toon(team.trim), 0.103, 0.025, 0.103, 0);
     elbowPad.add(ring);
     ring.scale.set(1.02, 0.28, 1.02);
     root.add(upper, fore, elbowPad);
@@ -646,7 +646,7 @@ export function createGoalieModel(team) {
       for (const P of pads) {
         const k = P.s;
         // standing: vertical pads in front of legs; butterfly: flared flat on the ice
-        const sx = lerp(k * 0.2, k * 0.46, b);
+        const sx = lerp(k * 0.17, k * 0.44, b);
         const sy = lerp(0.43, 0.13, b);
         const sz = lerp(0.1, 0.02, b);
         P.pad.position.set(sx, sy, sz);
@@ -698,20 +698,20 @@ export function createGoalieModel(team) {
 
 export function createPuckModel() {
   const g = new THREE.Group();
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.0254, 20), new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.5 }));
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(PUCK.R, PUCK.R, PUCK.H, 20), new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.5 }));
   m.castShadow = true;
-  m.position.y = 0.0127;
+  m.position.y = PUCK.H / 2;
   g.add(m);
   // glow ring to make the puck readable from the broadcast camera
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(0.06, 0.1, 24),
+    new THREE.RingGeometry(0.075, 0.12, 24),
     new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
   );
   ring.rotation.x = -Math.PI / 2;
   ring.position.y = 0.003;
   g.add(ring);
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(0.05, 16),
+    new THREE.CircleGeometry(0.065, 16),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false })
   );
   shadow.rotation.x = -Math.PI / 2;

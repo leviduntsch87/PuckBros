@@ -928,8 +928,8 @@ export class Game {
     const fromBehind = (Math.sin(victim.facing) * toVictimX + Math.cos(victim.facing) * toVictimZ) / tl > 0.55;
     const nearBoards = !!boardContact(victim.x, victim.z, 1.5);
     const puckFar = !victim.hasPuck() && Math.hypot(this.puck.x - victim.x, this.puck.z - victim.z) > 4;
-    if (nearBoards && fromBehind && impact > 5.5 && Math.random() < 0.4) this.callPenalty(hitter, 'Boarding', victim);
-    else if (impact > 9.5 && Math.random() < 0.3) this.callPenalty(hitter, 'Charging', victim);
+    if (nearBoards && fromBehind && impact > 6.5 && Math.random() < 0.4) this.callPenalty(hitter, 'Boarding', victim);
+    else if (impact > 11.5 && Math.random() < 0.3) this.callPenalty(hitter, 'Charging', victim);
     else if (checking && puckFar && Math.random() < 0.25) this.callPenalty(hitter, 'Interference', victim);
   }
 
