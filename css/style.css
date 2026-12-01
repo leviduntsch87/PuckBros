@@ -84,6 +84,26 @@ kbd { background: #1d2a40; border: 1px solid #34486a; border-bottom-width: 3px; 
 .small { font-size: 12px; color: var(--muted); }
 .rules { font-size: 14px; line-height: 1.5; padding-left: 18px; color: #d5deeb; }
 
+/* ---------- party ---------- */
+.txt {
+  font: inherit; font-weight: 600; color: var(--text); background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; width: 100%;
+}
+.txt:focus { outline: 2px solid var(--accent); border-color: transparent; }
+.code-in { text-transform: uppercase; letter-spacing: 4px; font-family: Bungee, sans-serif; width: 9em; }
+.join-row { display: flex; gap: 8px; align-items: stretch; }
+.small-big { font-size: 16px; padding: 10px 18px; }
+.party-btn { border-color: rgba(42, 125, 225, 0.6); }
+.status { min-height: 1.2em; color: var(--gold); font-weight: 600; }
+.status.err { color: #ff8a80; }
+.code-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.party-code { font-family: Bungee, sans-serif; font-size: 44px; letter-spacing: 6px; color: var(--gold); }
+.summary { margin: 6px 0 4px; }
+.lobby-table select { font: inherit; color: var(--text); background: #1d2a40; border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
+.lobby-table td { text-align: left !important; }
+.tagpill { font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 6px; margin-left: 6px; background: var(--accent); }
+.tagpill.you { background: var(--accent2); }
+
 /* ---------- HUD ---------- */
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 10; }
 #scorebug {

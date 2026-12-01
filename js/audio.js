@@ -85,7 +85,8 @@ export class Audio {
     return o;
   }
 
-  play(name, opts = {}) {
+  play(name, opts) {
+    opts = opts || {};
     if (!this.ctx || !this.enabled) return;
     // rate-limit repeated sounds
     const now = performance.now();

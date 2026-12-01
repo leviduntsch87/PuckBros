@@ -71,7 +71,68 @@
       </div>
       <div class="menu-actions">
         <button id="startBtn" class="big-btn">DROP THE PUCK</button>
+        <button id="partyBtn" class="ghost-btn party-btn">👥 Online Party</button>
         <button id="helpBtn" class="ghost-btn">Controls &amp; Rules</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== ONLINE PARTY ===================== -->
+  <div id="party" class="overlay hidden">
+    <div class="menu-card">
+      <h2>Online Party</h2>
+      <div id="partyEntry">
+        <p class="tag">Play with friends online. Every empty spot on both teams is filled with a bot.</p>
+        <div class="opt">
+          <label for="pName">Your name</label>
+          <input id="pName" class="txt" maxlength="16" placeholder="Player" />
+        </div>
+        <div class="opt two">
+          <div>
+            <label>Start a new party</label>
+            <button id="pHostBtn" class="big-btn small-big">HOST PARTY</button>
+            <p class="small">Uses the game mode, teams, period length, difficulty and rules from the main menu.</p>
+          </div>
+          <div>
+            <label for="pCodeIn">Join with a code</label>
+            <div class="join-row">
+              <input id="pCodeIn" class="txt code-in" maxlength="5" placeholder="ABCDE" autocomplete="off" />
+              <button id="pJoinBtn" class="big-btn small-big">JOIN</button>
+            </div>
+          </div>
+        </div>
+        <p id="pStatus" class="status"></p>
+        <div class="menu-actions"><button id="pBackBtn" class="ghost-btn">Back</button></div>
+      </div>
+
+      <div id="partyLobby" class="hidden">
+        <div class="code-row">
+          <div>
+            <div class="small">PARTY CODE</div>
+            <div id="pCode" class="party-code">-----</div>
+          </div>
+          <button id="pCopyBtn" class="ghost-btn">Copy invite link</button>
+        </div>
+        <div id="pSummary" class="small summary"></div>
+        <div class="opt" id="pModeRow">
+          <label>Game mode (host)</label>
+          <div class="seg" id="pModeSeg">
+            <button data-v="1v1">1 v 1</button>
+            <button data-v="2v2">2 v 2</button>
+            <button data-v="3v3">3 v 3</button>
+            <button data-v="shootout">Shootout</button>
+          </div>
+        </div>
+        <table class="statgrid lobby-table">
+          <thead><tr><th>Player</th><th>Team</th><th>Position</th></tr></thead>
+          <tbody id="pMembers"></tbody>
+        </table>
+        <p class="small" id="pBotsNote"></p>
+        <p id="pLobbyStatus" class="status"></p>
+        <div class="menu-actions">
+          <button id="pStartBtn" class="big-btn">START GAME</button>
+          <button id="pLeaveBtn" class="ghost-btn">Leave party</button>
+        </div>
       </div>
     </div>
   </div>
@@ -176,6 +237,7 @@
   </div>
 
   <div id="loading">Loading arena…</div>
+  <script src="vendor/peerjs.min.js"></script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

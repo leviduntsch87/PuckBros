@@ -4,6 +4,7 @@ import { buildRink, roundedRectPoints } from './rink.js';
 import { Game } from './game.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
+import { Party } from './net.js';
 
 // ------------------------------------------------------------------ renderer & scene
 const canvas = document.getElementById('view');
@@ -250,7 +251,7 @@ function scoreHtml(g) {
 let continueFn = null;
 const hooks = {
   message: showMessage,
-  sound: (n, o) => audio.play(n, o),
+  sound: (n, o) => audio.play(n, n === 'goal' ? { home: !!(game && o && o.team === game.userTeam) } : o),
   fx,
   intermission(g, title, cont) {
     $('sumTitle').textContent = title;
@@ -258,19 +259,24 @@ const hooks = {
     $('sumBody').innerHTML = goalLogHtml(g) + statsTable(g);
     const act = $('sumActions');
     act.innerHTML = '';
-    const b = document.createElement('button');
-    b.className = 'big-btn';
-    b.textContent = 'CONTINUE';
-    continueFn = () => {
+    if (cont) {
+      const b = document.createElement('button');
+      b.className = 'big-btn';
+      b.textContent = 'CONTINUE';
+      continueFn = () => {
+        continueFn = null;
+        $('summary').classList.add('hidden');
+        cont();
+      };
+      b.onclick = continueFn;
+      act.appendChild(b);
+    } else {
       continueFn = null;
-      $('summary').classList.add('hidden');
-      cont();
-    };
-    b.onclick = continueFn;
-    act.appendChild(b);
+      act.innerHTML = '<p class="status">Waiting for the host to continue…</p>';
+    }
     setTimeout(() => $('summary').classList.remove('hidden'), 1200);
   },
-  gameOver(g) {
+  gameOver(g, role = 'solo') {
     const so = g.soWinner !== undefined;
     const w = g.score[0] > g.score[1] || (g.settings.mode === 'shootout' && g.soWinner === 0) ? 0 : 1;
     const youWin = w === g.userTeam;
@@ -284,18 +290,26 @@ const hooks = {
     $('sumBody').innerHTML = body + statsTable(g);
     const act = $('sumActions');
     act.innerHTML = '';
-    const again = document.createElement('button');
-    again.className = 'big-btn';
-    again.textContent = 'REMATCH';
-    again.onclick = () => {
-      $('summary').classList.add('hidden');
-      startGame();
+    const btn = (cls, text, fn) => {
+      const b = document.createElement('button');
+      b.className = cls;
+      b.textContent = text;
+      b.onclick = fn;
+      act.appendChild(b);
     };
-    const menu = document.createElement('button');
-    menu.className = 'ghost-btn';
-    menu.textContent = 'Main menu';
-    menu.onclick = quitToMenu;
-    act.append(again, menu);
+    if (role === 'host') {
+      btn('big-btn', 'BACK TO LOBBY', () => backToLobby());
+      btn('ghost-btn', 'End party', () => leaveParty());
+    } else if (role === 'guest') {
+      act.innerHTML = '<p class="status">Waiting for the host…</p>';
+      btn('ghost-btn', 'Leave party', () => leaveParty());
+    } else {
+      btn('big-btn', 'REMATCH', () => {
+        $('summary').classList.add('hidden');
+        startGame();
+      });
+      btn('ghost-btn', 'Main menu', quitToMenu);
+    }
     continueFn = null;
     setTimeout(() => $('summary').classList.remove('hidden'), 2200);
   },
@@ -308,6 +322,7 @@ const CAM_MODES = ['Broadcast', 'Behind the play', 'Overhead'];
 
 function startGame() {
   audio.init();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   if (game) game.dispose();
   const s = {
     ...settings,
@@ -324,6 +339,7 @@ function startGame() {
   snapCamera = true;
 }
 function quitToMenu() {
+  if (party && party.active) return leaveParty();
   if (game) game.dispose();
   game = null;
   $('pause').classList.add('hidden');
@@ -335,10 +351,14 @@ $('startBtn').onclick = startGame;
 $('resumeBtn').onclick = () => togglePause(false);
 $('quitBtn').onclick = quitToMenu;
 
+let pauseOpen = false;
 function togglePause(v) {
   if (!game || game.state === 'gameover') return;
-  game.paused = v ?? !game.paused;
-  $('pause').classList.toggle('hidden', !game.paused);
+  pauseOpen = v ?? !pauseOpen;
+  // online games keep running for everyone else; the menu is just an overlay
+  if (!game.online) game.paused = pauseOpen;
+  $('pause').classList.toggle('hidden', !pauseOpen);
+  $('quitBtn').textContent = party && party.active ? 'Leave party' : 'Quit to menu';
 }
 let muted = false;
 window.addEventListener('keydown', (e) => {
@@ -351,6 +371,419 @@ window.addEventListener('keydown', (e) => {
     continueFn();
   }
 });
+
+// ------------------------------------------------------------------ online party
+let party = null;
+let netQueue = [];
+let netSendT = 0;
+let inputSendT = 0;
+let heldPresses = {};
+const quietHooks = { message() {}, sound() {}, fx() {}, intermission() {}, gameOver() {} };
+const PRESS_KEYS = ['shootPressed', 'passPressed', 'stopPressed', 'switchPressed', 'goaliePressed'];
+
+try {
+  $('pName').value = localStorage.getItem('puckbros-name') || '';
+} catch (e) {
+  /* storage unavailable */
+}
+const myName = () => {
+  const n = ($('pName').value || '').trim().slice(0, 16) || 'Player';
+  try {
+    localStorage.setItem('puckbros-name', n);
+  } catch (e) {
+    /* storage unavailable */
+  }
+  return n;
+};
+const plainFx = (e) => {
+  const o = { type: e.type };
+  for (const k of ['x', 'z', 'vx', 'vz', 'power', 'slap']) if (typeof e[k] === 'number' || typeof e[k] === 'boolean') o[k] = e[k];
+  return o;
+};
+function currentSettings() {
+  return {
+    ...settings,
+    offside: $('rOffside').checked,
+    icing: $('rIcing').checked,
+    penalties: $('rPenalties').checked,
+    autoSwitch: $('rAutoSwitch').checked,
+  };
+}
+
+// the host shows everything locally and forwards it to the guests
+const hostHooks = {
+  message: (...a) => {
+    showMessage(...a);
+    netQueue.push(['m', ...a]);
+  },
+  sound: (n, o) => {
+    hooks.sound(n, o);
+    netQueue.push(['s', n, o || null]);
+  },
+  fx: (e) => {
+    fx(e);
+    netQueue.push(['f', plainFx(e)]);
+  },
+  intermission: (g, title, cont) => {
+    flushNet();
+    party.broadcast({ t: 'inter', title, stats: g.statsData() });
+    hooks.intermission(g, title, () => {
+      party.broadcast({ t: 'cont' });
+      cont();
+    });
+  },
+  gameOver: (g) => {
+    flushNet();
+    party.broadcast({ t: 'over', stats: g.statsData() });
+    hooks.gameOver(g, 'host');
+  },
+};
+
+function flushNet() {
+  if (!party || !party.isHost || !game) return;
+  party.broadcast({ t: 's', d: game.snapshot(), ev: netQueue });
+  netQueue = [];
+}
+
+function netTick(dt, ui) {
+  if (party.isHost) {
+    netSendT += dt;
+    if (netSendT >= 0.05) {
+      netSendT = 0;
+      flushNet();
+    }
+    return;
+  }
+  // guests: send controller state ~30x a second, never dropping a button press
+  for (const k of PRESS_KEYS) if (ui[k]) heldPresses[k] = true;
+  inputSendT += dt;
+  if (inputSendT >= 1 / 30) {
+    inputSendT = 0;
+    const u = { fwd: ui.fwd, right: ui.right, sprint: ui.sprint, back: ui.back, stop: ui.stop, shoot: ui.shoot, ...heldPresses };
+    for (const k of PRESS_KEYS) u[k] = !!u[k];
+    party.sendInput(u, { ...basis });
+    heldPresses = {};
+  }
+}
+
+function showPartyPanel(which) {
+  $('menu').classList.add('hidden');
+  $('party').classList.remove('hidden');
+  $('partyEntry').classList.toggle('hidden', which !== 'entry');
+  $('partyLobby').classList.toggle('hidden', which !== 'lobby');
+}
+function setStatus(id, text, err = false) {
+  $(id).textContent = text || '';
+  $(id).classList.toggle('err', !!err);
+}
+
+function makeParty() {
+  return new Party({
+    lobby: () => renderLobby(),
+    start: (s) => guestStart(s),
+    snap: (d, ev) => {
+      if (!game || !game.replica) return;
+      game.applySnapshot(d);
+      for (const e of ev || []) {
+        if (e[0] === 'm') showMessage(e[1], e[2], e[3], e[4]);
+        else if (e[0] === 's') hooks.sound(e[1], e[2]);
+        else if (e[0] === 'f') fx(e[1]);
+      }
+    },
+    inter: (title, stats) => {
+      if (!game) return;
+      game.applyStats(stats);
+      hooks.intermission(game, title, null);
+    },
+    cont: () => {
+      continueFn = null;
+      $('summary').classList.add('hidden');
+    },
+    over: (stats) => {
+      if (!game) return;
+      game.applyStats(stats);
+      game.state = 'gameover';
+      hooks.gameOver(game, 'guest');
+    },
+    toLobby: () => {
+      disposeGame();
+      showPartyPanel('lobby');
+      renderLobby();
+    },
+    input: (id, u, b) => {
+      if (!game) return;
+      const h = game.humans.find((x) => x.id === id);
+      if (!h) return;
+      // keep presses that have not been applied yet
+      const prev = h.ui || {};
+      for (const k of PRESS_KEYS) u[k] = !!(u[k] || prev[k]);
+      h.ui = u;
+      h.basis = b;
+    },
+    left: (id, m) => {
+      if (!game) return;
+      const h = game.humans.find((x) => x.id === id);
+      if (h) {
+        game.setControlFor(h, null);
+        game.humans.splice(game.humans.indexOf(h), 1);
+        hostHooks.message('', `${m ? m.name : 'A player'} left — a bot takes over`, '#fff', 2.5);
+      }
+    },
+    closed: (why) => {
+      disposeGame();
+      party = null;
+      showPartyPanel('entry');
+      setStatus('pStatus', why, true);
+    },
+    error: (e) => console.warn('party error', e),
+  });
+}
+
+function disposeGame() {
+  if (game) game.dispose();
+  game = null;
+  pauseOpen = false;
+  for (const sp of nameTags.values()) scene.remove(sp);
+  nameTags.clear();
+  $('pause').classList.add('hidden');
+  $('summary').classList.add('hidden');
+  $('hud').classList.add('hidden');
+}
+
+function leaveParty() {
+  if (party) party.leave();
+  party = null;
+  disposeGame();
+  $('party').classList.add('hidden');
+  $('menu').classList.remove('hidden');
+}
+
+function backToLobby() {
+  if (!party || !party.isHost) return;
+  party.inGame = false;
+  disposeGame();
+  party.broadcast({ t: 'toLobby' });
+  party.setSettings(currentSettings());
+  showPartyPanel('lobby');
+  renderLobby();
+}
+
+$('partyBtn').onclick = () => {
+  audio.init();
+  showPartyPanel('entry');
+  setStatus('pStatus', '');
+};
+$('pBackBtn').onclick = () => {
+  $('party').classList.add('hidden');
+  $('menu').classList.remove('hidden');
+};
+$('pHostBtn').onclick = async () => {
+  if (!window.Peer) return setStatus('pStatus', 'Online play could not load. Check your connection and reload the page.', true);
+  audio.init();
+  setStatus('pStatus', 'Creating party…');
+  party = makeParty();
+  try {
+    await party.host(myName());
+    party.setSettings(currentSettings());
+    showPartyPanel('lobby');
+    renderLobby();
+  } catch (e) {
+    party = null;
+    setStatus('pStatus', "Couldn't create a party (" + (e.type || e.message) + '). Try again in a moment.', true);
+  }
+};
+$('pJoinBtn').onclick = async () => {
+  if (!window.Peer) return setStatus('pStatus', 'Online play could not load. Check your connection and reload the page.', true);
+  const code = ($('pCodeIn').value || '').trim().toUpperCase();
+  if (code.length !== 5) return setStatus('pStatus', 'Party codes are 5 letters.', true);
+  audio.init();
+  setStatus('pStatus', 'Joining ' + code + '…');
+  party = makeParty();
+  try {
+    await party.join(code, myName());
+    showPartyPanel('lobby');
+    renderLobby();
+  } catch (e) {
+    party = null;
+    setStatus('pStatus', e.message, true);
+  }
+};
+$('pCodeIn').addEventListener('keydown', (e) => {
+  if (e.code === 'Enter') $('pJoinBtn').click();
+});
+$('pLeaveBtn').onclick = leaveParty;
+$('pCopyBtn').onclick = async () => {
+  const u = new URL(location.href);
+  u.searchParams.set('party', party.code);
+  try {
+    await navigator.clipboard.writeText(u.toString());
+    setStatus('pLobbyStatus', 'Invite link copied — send it to your friends!');
+  } catch (e) {
+    setStatus('pLobbyStatus', 'Invite link: ' + u.toString());
+  }
+};
+document.querySelectorAll('#pModeSeg button').forEach((b) => {
+  b.onclick = () => {
+    if (!party || !party.isHost) return;
+    settings.mode = b.dataset.v;
+    document.querySelectorAll('.seg[data-key="mode"] button').forEach((x) => x.classList.toggle('on', x.dataset.v === settings.mode));
+    renderPositions();
+    party.setSettings(currentSettings());
+    renderLobby();
+  };
+});
+$('pStartBtn').onclick = () => {
+  if (party && party.isHost) hostStart();
+};
+
+function renderLobby() {
+  if (!party) return;
+  const s = party.settings || currentSettings();
+  const mode = s.mode;
+  const positions = POSITIONS[mode];
+  $('pCode').textContent = party.code;
+  const t0 = TEAMS[s.home];
+  const t1 = TEAMS[s.away];
+  const diffName = { easy: 'Rookie', normal: 'Pro', hard: 'All-Star' }[s.difficulty];
+  $('pSummary').textContent =
+    `${t0.name} vs ${t1.name} · ` +
+    (mode === 'shootout' ? 'Shootout' : `${mode.replace('v', ' v ')} · ${Math.round(s.periodLen / 60)} min periods · ${diffName} bots`);
+  document.querySelectorAll('#pModeSeg button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.v === mode);
+    b.disabled = !party.isHost;
+  });
+  // my own row: make sure I have a valid position
+  const me = party.members.find((m) => m.id === party.myId);
+  if (me && !positions.some(([v]) => v === me.pos)) {
+    const taken = party.members.filter((m) => m !== me && m.team === me.team).map((m) => m.pos);
+    const free = positions.find(([v]) => !taken.includes(v)) || positions[0];
+    party.pick(me.team, free[0]);
+    return;
+  }
+  const rows = party.members
+    .map((m) => {
+      const mine = m.id === party.myId;
+      const tags = (m.host ? '<span class="tagpill">HOST</span>' : '') + (mine ? '<span class="tagpill you">YOU</span>' : '');
+      const teamSel = mine
+        ? `<select data-k="team">${[t0, t1].map((t, i) => `<option value="${i}" ${m.team === i ? 'selected' : ''}>${t.name}</option>`).join('')}</select>`
+        : `<span style="color:${hex(TEAMS[m.team === 0 ? s.home : s.away].primary)}">${(m.team === 0 ? t0 : t1).name}</span>`;
+      const posLabel = (positions.find(([v]) => v === m.pos) || ['', '—'])[1];
+      const posSel = mine
+        ? `<select data-k="pos">${positions.map(([v, l]) => `<option value="${v}" ${m.pos === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+        : posLabel;
+      const esc = m.name.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+      return `<tr><td>${esc}${tags}</td><td>${teamSel}</td><td>${posSel}</td></tr>`;
+    })
+    .join('');
+  $('pMembers').innerHTML = rows;
+  $('pMembers').querySelectorAll('select').forEach((sel) => {
+    sel.onchange = () => {
+      const me2 = party.members.find((m) => m.id === party.myId);
+      if (sel.dataset.k === 'team') party.pick(Number(sel.value), me2.pos);
+      else party.pick(me2.team, sel.value);
+    };
+  });
+  const size = mode === '1v1' ? 1 : mode === '2v2' ? 2 : 3;
+  const note = [0, 1]
+    .map((t) => {
+      const n = party.members.filter((m) => m.team === t).length;
+      const bots = Math.max(0, size + (mode === 'shootout' ? 0 : 1) - n);
+      return `${(t === 0 ? t0 : t1).short}: ${n} player${n === 1 ? '' : 's'} + ${bots} bot${bots === 1 ? '' : 's'}`;
+    })
+    .join(' · ');
+  $('pBotsNote').textContent = `${note}. Bots fill every empty spot (goalies included).`;
+  $('pStartBtn').classList.toggle('hidden', !party.isHost);
+  if (!party.isHost) setStatus('pLobbyStatus', 'Waiting for the host to start the game…');
+  else if (!$('pLobbyStatus').textContent.startsWith('Invite')) setStatus('pLobbyStatus', party.members.length > 1 ? '' : 'Share the code or invite link with your friends.');
+}
+
+function hostStart() {
+  audio.init();
+  // make sure the keyboard drives the game, not a lobby dropdown
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  const s = currentSettings();
+  const positions = POSITIONS[s.mode];
+  const humans = party.members.map((m) => ({ id: m.id, name: m.name, team: m.team, pos: positions.some(([v]) => v === m.pos) ? m.pos : positions[0][0] }));
+  disposeGame();
+  game = new Game(scene, { ...s, online: true, humans, localId: 'host' }, hostHooks);
+  party.inGame = true;
+  netQueue = [];
+  party.broadcast({ t: 'start', settings: { ...s, online: true, humans, roster: game.rosterData() } });
+  $('party').classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  game.start();
+  snapCamera = true;
+}
+
+function guestStart(s) {
+  audio.init();
+  // make sure the keyboard drives the game, not a lobby dropdown
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  disposeGame();
+  game = new Game(scene, { ...s, localId: party.myId }, quietHooks);
+  game.replica = true;
+  $('party').classList.add('hidden');
+  $('menu').classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  snapCamera = true;
+}
+
+// names floating over your friends' players
+const nameTags = new Map();
+function makeNameTag(name, color) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  ctx.font = '800 30px Inter, Arial, sans-serif';
+  const w = Math.min(244, ctx.measureText(name).width + 28);
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.beginPath();
+  ctx.roundRect((256 - w) / 2, 8, w, 46, 14);
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 4;
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(name, 128, 32, 230);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  sp.scale.set(1.6, 0.4, 1);
+  sp.renderOrder = 10;
+  return sp;
+}
+function updateNameTags() {
+  const want = new Set();
+  if (game && game.online) {
+    for (const h of game.humans) {
+      const e = h.entity;
+      if (h === game.local || !e || !e.visible) continue;
+      want.add(h.id);
+      let sp = nameTags.get(h.id);
+      if (!sp) {
+        sp = makeNameTag(h.name, hex(game.teams[h.team].primary));
+        scene.add(sp);
+        nameTags.set(h.id, sp);
+      }
+      sp.visible = true;
+      sp.position.set(e.x, e.isGoalie ? 2.0 : 2.15, e.z);
+    }
+  }
+  for (const [id, sp] of nameTags) if (!want.has(id)) sp.visible = false;
+}
+
+// opening an invite link drops you straight into the join screen
+{
+  const code = new URLSearchParams(location.search).get('party');
+  if (code) {
+    $('pCodeIn').value = code.toUpperCase().slice(0, 5);
+    showPartyPanel('entry');
+    setStatus('pStatus', 'Enter your name and press JOIN.');
+  }
+}
 
 // ------------------------------------------------------------------ camera
 const camPos = new THREE.Vector3(0, 14, 26);
@@ -540,6 +973,11 @@ function frame(now) {
       showMessage('', `Camera: ${CAM_MODES[camMode]}`, '#fff', 1.2);
     }
     game.update(game.paused ? 0 : dt, ui, basis);
+    if (party && party.active && game) netTick(dt, ui);
+    if (!game) {
+      requestAnimationFrame(frame);
+      return;
+    }
     audio.setCrowd(game.excitement);
     arena.crowd.update(now / 1000, game.excitement);
     const h = game.hud();
@@ -566,6 +1004,7 @@ function frame(now) {
   }
   updateParticles(dt);
   updateMarker(now / 1000);
+  updateNameTags();
   updateCamera(dt);
   arena.jumboGroup.visible = !(game && camMode === 2);
   renderer.render(scene, camera);
@@ -578,4 +1017,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for debugging / automated tests
-window.__puck = { get game() { return game; }, startGame, settings, setCam: (m) => { camMode = m; }, camOverride: (o) => { camOverride = o; }, render: () => { updateCamera(0.016); renderer.render(scene, camera); } };
+window.__puck = { get game() { return game; }, get party() { return party; }, startGame, settings, setCam: (m) => { camMode = m; }, camOverride: (o) => { camOverride = o; }, render: () => { updateCamera(0.016); renderer.render(scene, camera); } };

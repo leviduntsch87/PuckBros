@@ -16,6 +16,14 @@ Then open http://localhost:8000. It also works as-is on GitHub Pages.
 - **1 v 1, 2 v 2, 3 v 3**: each team also has a goalie. Play as Center, Wing, Forward, Defense, or **Goalie**. You can switch players (E) or take over your goalie (G) at any time.
 - **Shootout**: best of 3, then sudden death. You shoot when it's your team's turn and play goalie when it isn't.
 
+## Online party (play with friends)
+1. Click **Online Party** in the main menu, type your name, and click **HOST PARTY**. The game mode, teams, period length, difficulty and rules come from the main menu, and you can still change the mode in the lobby.
+2. Click **Copy invite link** and send it to your friends, or just tell them the 5-letter party code. They open the link (or click **Online Party** and type the code) and press **JOIN**.
+3. In the lobby, everyone picks their team and position. Friends can play on the same team or against each other.
+4. The host clicks **START GAME**. **Bots play every empty spot**, goalies included.
+
+How it works: the host's browser runs the game and streams it to everyone else, peer-to-peer over WebRTC (PeerJS). There's no game server, so it works from GitHub Pages. If the host leaves, the party ends. If a guest leaves, a bot takes over their player. Some strict school or office networks block peer-to-peer connections. If joining keeps failing, try a different network.
+
 ## Rules
 - Three periods, and the teams switch ends each period. A tie goes to sudden-death **overtime**, then a **shootout**.
 - **Face-offs** happen at center ice and at the nearest dot after a stoppage. Time the draw (press Space or F as the puck drops) to win it more often.

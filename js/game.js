@@ -1,4 +1,4 @@
-import { RINK, GOAL, DOTS, PUCK, G, TEAMS, FIRST_NAMES, LAST_NAMES, clamp, rand } from './constants.js';
+import { RINK, GOAL, DOTS, PUCK, G, TEAMS, FIRST_NAMES, LAST_NAMES, clamp, rand, angleTo, wrapAngle } from './constants.js';
 import { Puck, boardContact } from './physics.js';
 import { Skater, Goalie, emptyInput } from './player.js';
 import { createSkaterModel, createGoalieModel, createPuckModel } from './character.js';
@@ -63,9 +63,8 @@ export class Game {
     this.goalLog = [];
     this.so = null;
     this.paused = false;
-    this.userTeam = 0;
     this.excitement = 0;
-    this.lastFaceoffPress = -10;
+    this.online = !!settings.online;
 
     const size = settings.mode === '1v1' ? 1 : settings.mode === '2v2' ? 2 : 3;
     this.teamSize = size;
@@ -77,11 +76,13 @@ export class Game {
         do num = 2 + Math.floor(Math.random() * 97);
         while (usedNumbers.has(num));
         usedNumbers.add(num);
-        const info = {
+        let info = {
           name: FIRST_NAMES[(Math.random() * FIRST_NAMES.length) | 0] + ' ' + LAST_NAMES[(Math.random() * LAST_NAMES.length) | 0],
           number: num,
           leftShot: Math.random() < 0.6,
         };
+        // online games share one roster so every screen shows the same players
+        if (settings.roster) info = settings.roster.skaters[this.skaters.length];
         const sk = new Skater(this, t, i, role, info);
         sk.model = createSkaterModel(this.teams[t], num, info.leftShot);
         scene.add(sk.model.root);
@@ -89,7 +90,8 @@ export class Game {
       });
     }
     this.goalies = [0, 1].map((t) => {
-      const g = new Goalie(this, t, { name: FIRST_NAMES[(Math.random() * FIRST_NAMES.length) | 0] + ' ' + LAST_NAMES[(Math.random() * LAST_NAMES.length) | 0] });
+      const gname = settings.roster ? settings.roster.goalies[t] : FIRST_NAMES[(Math.random() * FIRST_NAMES.length) | 0] + ' ' + LAST_NAMES[(Math.random() * LAST_NAMES.length) | 0];
+      const g = new Goalie(this, t, { name: gname });
       g.model = createGoalieModel(this.teams[t]);
       scene.add(g.model.root);
       return g;
@@ -98,11 +100,64 @@ export class Game {
     this.puckModel = createPuckModel();
     scene.add(this.puckModel.group, this.puckModel.shadow);
 
-    // user control
-    this.controlled = null;
-    this.homePosition = settings.position;
-    if (settings.position === 'G') this.setControl(this.goalies[0]);
-    else this.setControl(this.skaters.find((s) => s.team === 0 && s.role === settings.position) || this.skaters.find((s) => s.team === 0));
+    // Humans: one for single player, several in an online party. Everyone else is a bot.
+    // { id, name, team, homePos, entity, ui, basis, lastPress }
+    const hs = settings.humans || [{ id: 'local', name: 'You', team: 0, pos: settings.position }];
+    this.humans = hs.map((h) => ({ id: h.id, name: h.name, team: h.team, homePos: h.pos, entity: null, ui: null, basis: null, lastPress: -10 }));
+    this.local = this.humans.find((h) => h.id === (settings.localId || 'local')) || null;
+    this.assignAllHome();
+  }
+
+  // ------------------------------------------------------------ who controls what
+  get controlled() {
+    return this.local ? this.local.entity : null;
+  }
+  get userTeam() {
+    return this.local ? this.local.team : 0;
+  }
+  humansOn(team) {
+    return this.humans.filter((h) => h.team === team);
+  }
+  rosterData() {
+    return {
+      skaters: this.skaters.map((s) => ({ name: s.name, number: s.number, leftShot: s.leftShot })),
+      goalies: this.goalies.map((g) => g.name),
+    };
+  }
+  setControlFor(h, p) {
+    if (!h) return;
+    if (this.demo) p = null;
+    if (p && p.controlledBy && p.controlledBy !== h) return false; // another human has them
+    if (h.entity) {
+      h.entity.controlled = false;
+      h.entity.controlledBy = null;
+    }
+    h.entity = p || null;
+    if (p) {
+      p.controlled = true;
+      p.controlledBy = h;
+    }
+    return true;
+  }
+  setControl(p) {
+    this.setControlFor(this.local, p);
+  }
+  // put a human back on their chosen position (or the closest free thing to it)
+  assignHome(h) {
+    const free = (e) => e && (!e.controlledBy || e.controlledBy === h);
+    const g = this.goalies[h.team];
+    let target = null;
+    if (h.homePos === 'G' && free(g) && g.active) target = g;
+    if (!target) target = this.skaters.find((s) => s.team === h.team && s.role === h.homePos && s.canPlay() && free(s));
+    if (!target) target = this.skaters.find((s) => s.team === h.team && s.canPlay() && free(s));
+    if (!target && free(g) && g.active) target = g;
+    this.setControlFor(h, target);
+  }
+  assignAllHome() {
+    for (const h of this.humans) this.setControlFor(h, null);
+    // goalies first so a human who picked G gets the net
+    const order = [...this.humans].sort((a, b) => (b.homePos === 'G') - (a.homePos === 'G'));
+    for (const h of order) this.assignHome(h);
   }
 
   dispose() {
@@ -121,14 +176,18 @@ export class Game {
   }
 
   // ------------------------------------------------------------ helpers
+  // teams with a human get the friendly tuning; all-bot teams use the chosen difficulty
+  hasHumans(team) {
+    return this.humans.some((h) => h.team === team);
+  }
   skillFor(team) {
-    return team === this.userTeam ? USER_TEAM.sk : this.diff.sk;
+    return this.hasHumans(team) ? USER_TEAM.sk : this.diff.sk;
   }
   goalieSkillFor(team) {
-    return team === this.userTeam ? USER_TEAM.gk : this.diff.gk;
+    return this.hasHumans(team) ? USER_TEAM.gk : this.diff.gk;
   }
   aiTuning(team) {
-    return team === this.userTeam ? USER_TEAM.ai : this.diff.ai;
+    return this.hasHumans(team) ? USER_TEAM.ai : this.diff.ai;
   }
   goalieDefending(attackingTeam) {
     return this.goalies[1 - attackingTeam];
@@ -168,27 +227,25 @@ export class Game {
     this.hooks.sound(name, opts);
   }
 
-  setControl(p) {
-    if (this.demo) p = null;
-    if (this.controlled) this.controlled.controlled = false;
-    this.controlled = p;
-    if (p) p.controlled = true;
-  }
-  switchPlayer() {
-    const mates = this.skaters.filter((s) => s.team === this.userTeam && s.canPlay() && s !== this.controlled);
+  switchPlayer(h = this.local) {
+    if (!h) return;
+    const cur = h.entity;
+    const mates = this.skaters.filter((s) => s.team === h.team && s.canPlay() && s !== cur && !s.controlledBy);
     if (!mates.length) return;
     // prefer the teammate closest to the puck
     mates.sort((a, b) => Math.hypot(a.x - this.puck.x, a.z - this.puck.z) - Math.hypot(b.x - this.puck.x, b.z - this.puck.z));
-    if (this.controlled && !this.controlled.isGoalie && this.controlled.hasPuck()) return;
-    this.setControl(mates[0]);
+    if (cur && !cur.isGoalie && cur.hasPuck()) return;
+    this.setControlFor(h, mates[0]);
   }
-  toggleGoalie() {
-    if (this.state.startsWith('so_')) return;
-    if (this.controlled && this.controlled.isGoalie) {
-      const sk = this.skaters.find((s) => s.team === this.userTeam && s.canPlay() && s.role === this.homePosition) || this.skaters.find((s) => s.team === this.userTeam && s.canPlay());
-      if (sk) this.setControl(sk);
+  toggleGoalie(h = this.local) {
+    if (!h || this.state.startsWith('so_')) return;
+    if (h.entity && h.entity.isGoalie) {
+      const sk =
+        this.skaters.find((s) => s.team === h.team && s.canPlay() && !s.controlledBy && s.role === h.homePos) ||
+        this.skaters.find((s) => s.team === h.team && s.canPlay() && !s.controlledBy);
+      if (sk) this.setControlFor(h, sk);
     } else {
-      this.setControl(this.goalies[this.userTeam]);
+      this.setControlFor(h, this.goalies[h.team]);
     }
   }
 
@@ -201,6 +258,7 @@ export class Game {
   }
 
   periodLabel() {
+    if (this.replica) return this.label || 'P1';
     if (this.state.startsWith('so_') || this.period === 5) return this.settings.mode === 'shootout' ? 'SHOOTOUT' : 'SO';
     if (this.pendingPenaltyShot || this.penaltyShotActive) return 'PEN SHOT';
     return this.period <= 3 ? `P${this.period}` : 'OT';
@@ -280,9 +338,12 @@ export class Game {
         sk.ai.plan = null;
       });
     }
-    if (this.settings.autoSwitch && this.controlled && !this.controlled.isGoalie) {
-      const c = this.skaters.filter((s) => s.team === this.userTeam && s.onIce()).sort((p, q) => ROLE_ORDER[p.role] - ROLE_ORDER[q.role])[0];
-      if (c) this.setControl(c);
+    // a lone human on a team takes the draw; with several humans everyone keeps their spot
+    for (let t = 0; t < 2; t++) {
+      const hs = this.humansOn(t);
+      if (hs.length !== 1 || !this.settings.autoSwitch || !hs[0].entity || hs[0].entity.isGoalie) continue;
+      const c = this.skaters.filter((s) => s.team === t && s.onIce()).sort((p, q) => ROLE_ORDER[p.role] - ROLE_ORDER[q.role])[0];
+      if (c) this.setControlFor(hs[0], c);
     }
     this.prevPuckX = dot.x;
   }
@@ -292,13 +353,17 @@ export class Game {
     const centers = [0, 1].map((t) =>
       this.skaters.filter((s) => s.team === t && s.onIce()).sort((p, q) => ROLE_ORDER[p.role] - ROLE_ORDER[q.role])[0]
     );
-    let p0 = 1 - this.diff.faceoff;
-    const userCenter = centers[this.userTeam] && centers[this.userTeam].controlled;
-    if (userCenter) {
-      const dtPress = this.time - this.lastFaceoffPress;
-      if (dtPress < 0.45) p0 += 0.3; // timed the draw
-      else p0 -= 0.08;
+    const h0 = this.hasHumans(0);
+    const h1 = this.hasHumans(1);
+    let p0 = h0 === h1 ? 0.5 : h0 ? 1 - this.diff.faceoff : this.diff.faceoff;
+    // a human center who times the draw (Space/F as the puck drops) gets a big edge
+    for (let t = 0; t < 2; t++) {
+      const hc = centers[t] && centers[t].controlledBy;
+      if (!hc) continue;
+      const timed = this.time - hc.lastPress < 0.45;
+      p0 += (t === 0 ? 1 : -1) * (timed ? 0.3 : -0.08);
     }
+    p0 = clamp(p0, 0.05, 0.95);
     const winTeam = Math.random() < p0 ? 0 : 1;
     const winner = centers[winTeam];
     const loser = centers[1 - winTeam];
@@ -322,7 +387,8 @@ export class Game {
       puck.holder = winner;
       puck.touch(winner);
     }
-    this.message('', winTeam === this.userTeam ? 'Face-off won!' : 'Face-off lost', '#fff', 1);
+    if (this.online) this.message('', `${this.teams[winTeam].short} win the face-off`, '#fff', 1);
+    else this.message('', winTeam === this.userTeam ? 'Face-off won!' : 'Face-off lost', '#fff', 1);
   }
 
   whistle(reason, dot, sub = '') {
@@ -389,9 +455,10 @@ export class Game {
     sk.teleport(team === 0 ? -1.7 : 1.7, -(RINK.HW + 1.3), 0);
     sk.state = 'box';
     this.penalties.push({ player: sk, team, type: dp.type, time: this.penaltyLen });
-    if (sk.controlled) {
-      const other = this.skaters.find((s) => s.team === team && s.canPlay());
-      if (other) this.setControl(other);
+    if (sk.controlledBy) {
+      const h = sk.controlledBy;
+      const other = this.skaters.find((s) => s.team === team && s.canPlay() && !s.controlledBy);
+      this.setControlFor(h, other || null);
     }
     return this.defensiveDot(team, this.puck.z);
   }
@@ -401,7 +468,11 @@ export class Game {
     const sk = p.player;
     sk.state = 'skate';
     sk.teleport(p.team === 0 ? -1.7 : 1.7, -(RINK.HW - 1.2), 0);
-    if (!this.settings.autoSwitch && sk.team === this.userTeam && sk.role === this.homePosition && !(this.controlled && this.controlled.isGoalie)) this.setControl(sk);
+    // anyone left without a player (or who wants their own position back) takes this one
+    for (const h of this.humansOn(sk.team)) {
+      if (sk.controlledBy) break;
+      if (!h.entity || (!this.settings.autoSwitch && h.homePos === sk.role && !h.entity.isGoalie)) this.setControlFor(h, sk);
+    }
   }
 
   // ------------------------------------------------------------ goals & shots
@@ -451,7 +522,7 @@ export class Game {
     this.goalLog.push({ team, period: this.periodLabel(), clock: this.clockText(), scorer: name, assists: assists.map((p) => '#' + p.number), tag });
     this.message(tag, `${this.teams[team].short} ${name} — ${ast}`, '#' + this.teams[team].primary.toString(16).padStart(6, '0'), 3.6);
     this.sound('horn');
-    this.sound('goal', { home: team === this.userTeam });
+    this.sound('goal', { team });
     this.excitement = 1;
     for (const s of this.skaters) s.celebrate = s.team === team && s.onIce();
     // power play goal ends the oldest minor of the shorthanded team
@@ -520,11 +591,17 @@ export class Game {
     this.so.attemptT = 0;
     this.so.hitPost = false;
     this.so.endT = 0;
-    if (team === this.userTeam) this.setControl(shooter);
-    else this.setControl(this.goalies[this.userTeam]);
+    // humans on the shooting team take turns shooting; a human on the other team (their
+    // goalie if they picked G) tends the net; everyone else watches
+    for (const h of this.humans) this.setControlFor(h, null);
+    const shooters = this.humansOn(team);
+    if (shooters.length) this.setControlFor(shooters[this.so.count[team] % shooters.length], shooter);
+    const defenders = this.humansOn(def);
+    const keeper = defenders.find((h) => h.homePos === 'G') || defenders[this.so.count[team] % Math.max(1, defenders.length)];
+    if (keeper) this.setControlFor(keeper, this.goalies[def]);
     this.state = 'so_ready';
     this.stateT = 1.6;
-    const who = team === this.userTeam ? 'YOUR SHOT' : 'DEFEND THE NET';
+    const who = this.online ? `${this.teams[team].short} SHOOTS` : team === this.userTeam ? 'YOUR SHOT' : 'DEFEND THE NET';
     this.message(who, `${this.teams[team].short} #${shooter.number} ${shooter.name}`, '#ffffff', 1.6);
     this.prevPuckX = this.puck.x;
   }
@@ -540,7 +617,7 @@ export class Game {
     if (scored && this.settings.mode === 'shootout') this.score[team]++;
     if (scored) {
       this.sound('horn');
-      this.sound('goal', { home: team === this.userTeam });
+      this.sound('goal', { team });
       this.excitement = 1;
       so.shooter.celebrate = true;
       this.message('SCORES!', `${this.teams[team].short} #${so.shooter.number}`, '#69f0ae', 2.2);
@@ -603,27 +680,24 @@ export class Game {
       this.endGame();
       return;
     }
-    if (this.homePosition === 'G') this.setControl(this.goalies[this.userTeam]);
-    else {
-      const sk = this.skaters.find((s) => s.team === this.userTeam && s.role === this.homePosition && s.canPlay()) || this.skaters.find((s) => s.team === this.userTeam && s.canPlay());
-      this.setControl(sk);
-    }
+    this.assignAllHome();
     this.setupFaceoff(scored ? { x: 0, z: 0 } : { x: -this.attackDir[1 - team] * DOTS.END_X, z: DOTS.Z });
   }
 
   // ------------------------------------------------------------ user input
-  applyUserInput(ui, basis) {
-    const c = this.controlled;
+  applyHumanInput(h, ui, basis) {
+    if (!ui || !basis) return;
+    if (ui.shootPressed || ui.passPressed) h.lastPress = this.time;
+    if (ui.switchPressed && h.entity && !h.entity.isGoalie) this.switchPlayer(h);
+    else if (ui.switchPressed && !this.state.startsWith('so_')) this.toggleGoalie(h);
+    if (ui.goaliePressed) this.toggleGoalie(h);
+    const c = h.entity;
     if (!c) return;
     const inp = c.input;
     const mx = basis.fx * ui.fwd + basis.rx * ui.right;
     const mz = basis.fz * ui.fwd + basis.rz * ui.right;
     inp.mx = mx;
     inp.mz = mz;
-    if (ui.shootPressed || ui.passPressed) this.lastFaceoffPress = this.time;
-    if (ui.switchPressed && !c.isGoalie) this.switchPlayer();
-    else if (ui.switchPressed && c.isGoalie && !this.state.startsWith('so_')) this.toggleGoalie();
-    if (ui.goaliePressed) this.toggleGoalie();
     if (c.isGoalie) {
       inp.shoot = ui.shoot; // butterfly
       if (c.hasPuck()) {
@@ -668,6 +742,10 @@ export class Game {
 
   // ------------------------------------------------------------ main update
   update(dt, ui, basis) {
+    if (this.replica) {
+      this.replicaUpdate(dt);
+      return;
+    }
     if (this.paused || this.state === 'intermission' || this.state === 'gameover' || this.state === 'init') {
       this.updateVisuals(dt);
       return;
@@ -725,14 +803,21 @@ export class Game {
     } else {
       for (const s of this.skaters) if (!s.controlled) s.input = emptyInput();
     }
-    if (this.controlled && userActive) this.applyUserInput(ui, basis);
-    if ((this.state === 'faceoff' || this.state === 'so_ready') && this.controlled) {
-      const i = this.controlled.input;
-      i.mx = i.mz = 0;
+    if (this.local) {
+      this.local.ui = ui;
+      this.local.basis = basis;
+    }
+    for (const h of this.humans) {
+      if (userActive) this.applyHumanInput(h, h.ui, h.basis);
+      // remote button presses are one-shot: consume them once applied
+      if (h !== this.local && h.ui) h.ui = { ...h.ui, shootPressed: false, passPressed: false, stopPressed: false, switchPressed: false, goaliePressed: false };
+      if ((this.state === 'faceoff' || this.state === 'so_ready') && h.entity) {
+        h.entity.input.mx = h.entity.input.mz = 0;
+      }
     }
     // goalie AI decisions with the puck
     for (const g of this.goalies) {
-      if (!g.hasPuck() || (g.controlled && !this.autoGoalie)) continue;
+      if (!g.hasPuck() || g.controlled) continue;
       if (this.state === 'so_attempt') {
         this.goalieFreeze(g);
         continue;
@@ -1021,7 +1106,9 @@ export class Game {
     puck.shooter = null;
     puck.vy = 0;
     this.sound('stick', { soft: true });
-    if (best.team === this.userTeam && this.settings.autoSwitch && this.controlled && !this.controlled.isGoalie && this.state === 'play') this.setControl(best);
+    // a lone human on the team follows the puck to whoever receives it
+    const hs = this.humansOn(best.team);
+    if (hs.length === 1 && this.settings.autoSwitch && hs[0].entity && !hs[0].entity.isGoalie && !best.controlledBy && this.state === 'play') this.setControlFor(hs[0], best);
     if (this.delayedPenalty && this.delayedPenalty.offender.team === best.team) {
       this.whistle('DELAYED PENALTY', this.defensiveDot(best.team, puck.z));
     }
@@ -1129,6 +1216,195 @@ export class Game {
     pm.shadow.position.set(p.x, 0.004, p.z);
     pm.shadow.visible = p.y > 0.05;
     pm.ring.visible = !p.goalieHolder;
+  }
+
+  // ------------------------------------------------------------ online sync
+  // The host runs the real simulation and sends compact snapshots ~20x a second.
+  // Everyone else runs a "replica" that smoothly follows those snapshots.
+  entityId(e) {
+    if (!e) return null;
+    return e.isGoalie ? 'g' + e.team : 's' + this.skaters.indexOf(e);
+  }
+  entityById(id) {
+    if (!id) return null;
+    return id[0] === 'g' ? this.goalies[+id.slice(1)] : this.skaters[+id.slice(1)];
+  }
+
+  snapshot() {
+    const r = (v) => Math.round(v * 1000) / 1000;
+    const STATES = ['skate', 'down', 'box', 'bench'];
+    const p = this.puck;
+    return {
+      st: this.state,
+      lbl: this.periodLabel(),
+      clk: r(this.clock),
+      sc: this.score,
+      sh: this.shots,
+      ad: this.attackDir,
+      ex: r(this.excitement),
+      pen: this.penalties.map((q) => [this.skaters.indexOf(q.player), r(q.time), q.type]),
+      del: this.delayedPenalty ? this.delayedPenalty.offender.team : -1,
+      so: this.so ? { r: this.so.results, p: this.so.penalty } : null,
+      sk: this.skaters.map((s) => [
+        r(s.x), r(s.z), r(s.vx), r(s.vz), r(s.facing), STATES.indexOf(s.state), s.visible ? 1 : 0,
+        r(s.blade.lx), r(s.blade.ly), r(s.blade.lz), r(s.anim.windup), r(s.anim.stop), s.anim.stopSide,
+        r(s.anim.twist), r(s.anim.accel), s.celebrate ? 1 : 0, s.backskating ? 1 : 0, r(s.stamina), r(s.charge), r(s.anim.follow),
+      ]),
+      gk: this.goalies.map((g) => [
+        r(g.x), r(g.z), r(g.facing), r(g.butterfly), r(g.glove.lx), r(g.glove.ly), r(g.glove.lz),
+        r(g.blocker.lx), r(g.blocker.ly), r(g.blocker.lz), r(g.stick.lx), r(g.stick.lz), g.active ? 1 : 0, g.visible ? 1 : 0, r(g.vx), r(g.vz),
+      ]),
+      pk: [r(p.x), r(p.y), r(p.z), r(p.vx), r(p.vy), r(p.vz), p.holder ? this.skaters.indexOf(p.holder) : -1, p.goalieHolder ? p.goalieHolder.team : -1],
+      hu: this.humans.map((h) => [h.id, this.entityId(h.entity)]),
+    };
+  }
+
+  applySnapshot(d) {
+    const STATES = ['skate', 'down', 'box', 'bench'];
+    const first = !this.snap;
+    this.snap = d;
+    this.snapAt = performance.now();
+    this.state = d.st;
+    this.label = d.lbl;
+    this.clock = d.clk;
+    this.score = d.sc;
+    this.shots = d.sh;
+    this.attackDir = d.ad;
+    this.excitement = d.ex;
+    this.penalties = d.pen.map(([i, time, type]) => ({ player: this.skaters[i], team: this.skaters[i].team, time, type }));
+    this.delayedPenalty = d.del >= 0 ? { offender: { team: d.del } } : null;
+    this.so = d.so ? { results: d.so.r, penalty: d.so.p } : null;
+    d.sk.forEach((a, i) => {
+      const s = this.skaters[i];
+      s.state = STATES[a[5]];
+      const wasVisible = s.visible;
+      s.visible = !!a[6];
+      if (first || !wasVisible) {
+        s.x = a[0];
+        s.z = a[1];
+        s.facing = a[4];
+      }
+      s.vx = a[2];
+      s.vz = a[3];
+      s.anim.stopSide = a[12];
+      s.celebrate = !!a[15];
+      s.backskating = !!a[16];
+      s.stamina = a[17];
+      s.charge = a[18];
+    });
+    d.gk.forEach((a, t) => {
+      const g = this.goalies[t];
+      g.active = !!a[12];
+      g.visible = !!a[13];
+      if (first) {
+        g.x = a[0];
+        g.z = a[1];
+        g.facing = a[2];
+      }
+    });
+    const pk = d.pk;
+    this.puck.holder = pk[6] >= 0 ? this.skaters[pk[6]] : null;
+    this.puck.goalieHolder = pk[7] >= 0 ? this.goalies[pk[7]] : null;
+    if (first) [this.puck.x, this.puck.y, this.puck.z] = pk;
+    for (const [id, eid] of d.hu) {
+      const h = this.humans.find((x) => x.id === id);
+      if (!h) continue;
+      if (h.entity) {
+        h.entity.controlled = false;
+        h.entity.controlledBy = null;
+      }
+      h.entity = this.entityById(eid);
+      if (h.entity) {
+        h.entity.controlled = true;
+        h.entity.controlledBy = h;
+      }
+    }
+  }
+
+  replicaUpdate(dt) {
+    const d = this.snap;
+    if (!d) {
+      this.updateVisuals(dt);
+      return;
+    }
+    this.time += dt;
+    // extrapolate a little from the last snapshot, then ease toward it
+    const age = Math.min(0.2, (performance.now() - this.snapAt) / 1000);
+    const k = 1 - Math.exp(-dt * 18);
+    const ease = (o, key, target, snap = 3) => {
+      if (Math.abs(target - o[key]) > snap) o[key] = target;
+      else o[key] += (target - o[key]) * k;
+    };
+    d.sk.forEach((a, i) => {
+      const s = this.skaters[i];
+      ease(s, 'x', a[0] + a[2] * age);
+      ease(s, 'z', a[1] + a[3] * age);
+      s.facing = wrapAngle(s.facing + angleTo(s.facing, a[4]) * k);
+      ease(s.blade, 'lx', a[7]);
+      ease(s.blade, 'ly', a[8]);
+      ease(s.blade, 'lz', a[9]);
+      ease(s.anim, 'windup', a[10]);
+      ease(s.anim, 'stop', a[11]);
+      ease(s.anim, 'twist', a[13]);
+      ease(s.anim, 'accel', a[14]);
+      ease(s.anim, 'follow', a[19]);
+      // leg stride runs locally from speed so skating looks smooth
+      const sp = Math.hypot(s.vx, s.vz);
+      if (sp > 0.3) s.anim.stride += (1.2 + Math.min(sp, 9) * 0.95) * dt;
+    });
+    d.gk.forEach((a, t) => {
+      const g = this.goalies[t];
+      ease(g, 'x', a[0] + a[14] * age);
+      ease(g, 'z', a[1] + a[15] * age);
+      g.facing = wrapAngle(g.facing + angleTo(g.facing, a[2]) * k);
+      ease(g, 'butterfly', a[3]);
+      ease(g.glove, 'lx', a[4]);
+      ease(g.glove, 'ly', a[5]);
+      ease(g.glove, 'lz', a[6]);
+      ease(g.blocker, 'lx', a[7]);
+      ease(g.blocker, 'ly', a[8]);
+      ease(g.blocker, 'lz', a[9]);
+      ease(g.stick, 'lx', a[10]);
+      ease(g.stick, 'lz', a[11]);
+    });
+    const p = this.puck;
+    const pk = d.pk;
+    if (p.holder && p.holder.visible) {
+      // a carried puck sits on the (smoothly moving) blade of its carrier
+      const b = p.holder.bladeWorld();
+      ease(p, 'x', b.x, 1.5);
+      ease(p, 'z', b.z, 1.5);
+      p.y = 0;
+    } else {
+      ease(p, 'x', pk[0] + pk[3] * age, 2);
+      ease(p, 'z', pk[2] + pk[5] * age, 2);
+      ease(p, 'y', pk[1], 2);
+    }
+    p.rot += dt * Math.hypot(pk[3], pk[5]) * 0.8;
+    this.updateVisuals(dt);
+  }
+
+  statsData() {
+    return {
+      score: this.score,
+      shots: this.shots,
+      period: this.period,
+      goalLog: this.goalLog,
+      sk: this.skaters.map((s) => s.stats),
+      gk: this.goalies.map((g) => g.stats),
+      so: this.so ? this.so.results : null,
+      soWinner: this.soWinner,
+    };
+  }
+  applyStats(d) {
+    this.score = d.score;
+    this.shots = d.shots;
+    this.period = d.period;
+    this.goalLog = d.goalLog;
+    d.sk.forEach((st, i) => (this.skaters[i].stats = st));
+    d.gk.forEach((st, i) => (this.goalies[i].stats = st));
+    if (d.so) this.so = { results: d.so };
+    this.soWinner = d.soWinner === null ? undefined : d.soWinner;
   }
 
   // ------------------------------------------------------------ HUD data
