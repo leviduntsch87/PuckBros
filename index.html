@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Puck Bros Hockey</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Inter:wght@400;600;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <!-- ===================== MAIN MENU ===================== -->
+  <div id="menu" class="overlay">
+    <div class="menu-card">
+      <h1 class="logo"><span>PUCK</span> <span class="alt">BROS</span></h1>
+      <p class="tag">3D arcade-sim hockey · real rink, real rules</p>
+
+      <div class="opt">
+        <label>Game mode</label>
+        <div class="seg" data-key="mode">
+          <button data-v="1v1">1 v 1</button>
+          <button data-v="2v2">2 v 2</button>
+          <button data-v="3v3" class="on">3 v 3</button>
+          <button data-v="shootout">Shootout</button>
+        </div>
+      </div>
+      <div class="opt">
+        <label>Your position</label>
+        <div class="seg" data-key="position" id="posSeg"></div>
+      </div>
+      <div class="opt two">
+        <div>
+          <label>Your team</label>
+          <div class="team-pick" id="homePick"></div>
+        </div>
+        <div>
+          <label>Opponent</label>
+          <div class="team-pick" id="awayPick"></div>
+        </div>
+      </div>
+      <div class="opt two" id="gameOpts">
+        <div>
+          <label>Period length</label>
+          <div class="seg" data-key="periodLen">
+            <button data-v="60">1 min</button>
+            <button data-v="120">2 min</button>
+            <button data-v="180" class="on">3 min</button>
+            <button data-v="300">5 min</button>
+            <button data-v="1200">20</button>
+          </div>
+        </div>
+        <div>
+          <label>Difficulty</label>
+          <div class="seg" data-key="difficulty">
+            <button data-v="easy">Rookie</button>
+            <button data-v="normal" class="on">Pro</button>
+            <button data-v="hard">All-Star</button>
+          </div>
+        </div>
+      </div>
+      <div class="opt" id="ruleOpts">
+        <label>Rules</label>
+        <div class="toggles">
+          <label class="tog"><input type="checkbox" id="rOffside" checked /> Offside</label>
+          <label class="tog"><input type="checkbox" id="rIcing" checked /> Icing</label>
+          <label class="tog"><input type="checkbox" id="rPenalties" checked /> Penalties</label>
+          <label class="tog"><input type="checkbox" id="rAutoSwitch" checked /> Auto-switch player</label>
+        </div>
+      </div>
+      <div class="menu-actions">
+        <button id="startBtn" class="big-btn">DROP THE PUCK</button>
+        <button id="helpBtn" class="ghost-btn">Controls &amp; Rules</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== HELP ===================== -->
+  <div id="help" class="overlay hidden">
+    <div class="menu-card help">
+      <h2>Controls</h2>
+      <div class="cols">
+        <div>
+          <h3>Skating</h3>
+          <table>
+            <tr><td><kbd>W A S D</kbd> / arrows</td><td>Skate (camera-relative)</td></tr>
+            <tr><td><kbd>Shift</kbd></td><td>Sprint (uses stamina)</td></tr>
+            <tr><td><kbd>X</kbd> (hold)</td><td>Skate backwards — locks your facing</td></tr>
+            <tr><td><kbd>Q</kbd></td><td>Hockey stop</td></tr>
+            <tr><td>Reverse direction at speed</td><td>Automatic hockey stop &amp; pivot</td></tr>
+          </table>
+          <h3>Offense (with the puck)</h3>
+          <table>
+            <tr><td><kbd>Space</kbd> tap</td><td>Quick wrist shot / snap</td></tr>
+            <tr><td><kbd>Space</kbd> hold</td><td>Charge — full charge = slapshot (higher &amp; harder)</td></tr>
+            <tr><td>Direction while shooting</td><td>Pick the post to aim at</td></tr>
+            <tr><td><kbd>F</kbd></td><td>Pass (toward the teammate you point at)</td></tr>
+          </table>
+        </div>
+        <div>
+          <h3>Defense (without the puck)</h3>
+          <table>
+            <tr><td><kbd>Space</kbd></td><td>Body check</td></tr>
+            <tr><td><kbd>F</kbd></td><td>Poke check (miss the puck = tripping!)</td></tr>
+            <tr><td><kbd>E</kbd> / <kbd>Tab</kbd></td><td>Switch to the teammate nearest the puck</td></tr>
+            <tr><td><kbd>G</kbd></td><td>Take control of your goalie / back to skater</td></tr>
+          </table>
+          <h3>Goalie</h3>
+          <table>
+            <tr><td><kbd>W A S D</kbd></td><td>Move in the crease</td></tr>
+            <tr><td><kbd>Space</kbd> (hold)</td><td>Butterfly drop</td></tr>
+            <tr><td><kbd>F</kbd> / <kbd>Q</kbd></td><td>Pass it out / freeze the puck</td></tr>
+          </table>
+          <h3>General</h3>
+          <table>
+            <tr><td><kbd>C</kbd></td><td>Change camera</td></tr>
+            <tr><td><kbd>P</kbd> / <kbd>Esc</kbd></td><td>Pause</td></tr>
+            <tr><td><kbd>M</kbd></td><td>Mute</td></tr>
+          </table>
+          <p class="small">Gamepad: left stick move · A shoot/check · X pass/poke · B stop · RB sprint · LB backwards · Y switch · View goalie · Start pause</p>
+        </div>
+      </div>
+      <h2>Rules</h2>
+      <ul class="rules">
+        <li><b>Periods:</b> three periods; ends switch each period. Tied after regulation → sudden-death <b>overtime</b>, then a <b>shootout</b> (best of 3, then sudden death).</li>
+        <li><b>Offside:</b> attackers can't cross the opposing blue line before the puck. Face-off outside the zone.</li>
+        <li><b>Icing:</b> shooting the puck from your side of center past the opponent's goal line untouched. Face-off in your end. Not called on a team that is shorthanded.</li>
+        <li><b>Penalties</b> (2-minute minors, scaled to period length): tripping, hooking, boarding, charging, interference, goaltender interference, delay of game. Delayed penalties wait until the offending team touches the puck; a power-play goal ends the penalty. If a team can't drop another skater, a <b>penalty shot</b> is awarded instead.</li>
+        <li><b>Goalie freeze</b> and pucks over the glass stop play. Face-offs at the nearest dot.</li>
+      </ul>
+      <button class="big-btn" id="helpClose">GOT IT</button>
+    </div>
+  </div>
+
+  <!-- ===================== HUD ===================== -->
+  <div id="hud" class="hidden">
+    <div id="scorebug">
+      <div class="team" id="hudHome"><span class="abbr"></span><span class="score">0</span></div>
+      <div class="clockbox"><div id="hudPeriod">P1</div><div id="hudClock">3:00</div></div>
+      <div class="team" id="hudAway"><span class="score">0</span><span class="abbr"></span></div>
+    </div>
+    <div id="subbug">
+      <span id="hudShots">SOG 0 – 0</span>
+      <span id="hudPP"></span>
+    </div>
+    <div id="soTrack" class="hidden"></div>
+    <div id="playerCard">
+      <div id="pcName"></div>
+      <div class="bar"><div id="stamina"></div></div>
+      <div class="bar power"><div id="power"></div></div>
+    </div>
+    <canvas id="minimap" width="244" height="104"></canvas>
+    <div id="msg"><div class="big"></div><div class="sub"></div></div>
+    <div id="hint">WASD skate · Shift sprint · X backwards · Space shoot/check · F pass/poke · E switch · G goalie · C camera · P pause</div>
+  </div>
+
+  <!-- ===================== PAUSE ===================== -->
+  <div id="pause" class="overlay hidden">
+    <div class="menu-card small-card">
+      <h2>Paused</h2>
+      <button class="big-btn" id="resumeBtn">RESUME</button>
+      <button class="ghost-btn" id="pauseHelpBtn">Controls &amp; Rules</button>
+      <button class="ghost-btn" id="quitBtn">Quit to menu</button>
+    </div>
+  </div>
+
+  <!-- ===================== INTERMISSION / GAME OVER ===================== -->
+  <div id="summary" class="overlay hidden">
+    <div class="menu-card">
+      <h2 id="sumTitle"></h2>
+      <div id="sumScore"></div>
+      <div id="sumBody"></div>
+      <div class="menu-actions" id="sumActions"></div>
+    </div>
+  </div>
+
+  <div id="loading">Loading arena…</div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

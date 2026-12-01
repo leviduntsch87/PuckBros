@@ -1,0 +1,516 @@
+import * as THREE from '../vendor/three.module.js';
+import { clamp, lerp } from './constants.js';
+
+// Cel-shaded cartoon characters built from primitives and animated procedurally.
+// Local frame of every character: +Z is forward, +X is the character's left, Y up.
+
+let gradientMap = null;
+function toon(color) {
+  if (!gradientMap) {
+    gradientMap = new THREE.DataTexture(new Uint8Array([90, 165, 255]), 3, 1, THREE.RedFormat);
+    gradientMap.minFilter = gradientMap.magFilter = THREE.NearestFilter;
+    gradientMap.needsUpdate = true;
+  }
+  return new THREE.MeshToonMaterial({ color, gradientMap });
+}
+const outlineMat = new THREE.MeshBasicMaterial({ color: 0x0d0d14, side: THREE.BackSide });
+
+const SPHERE = new THREE.SphereGeometry(1, 18, 14);
+const CYL = new THREE.CylinderGeometry(1, 1, 1, 12);
+const BOX = new THREE.BoxGeometry(1, 1, 1);
+
+function part(geo, mat, sx, sy, sz, outline = 1.07) {
+  const m = new THREE.Mesh(geo, mat);
+  m.scale.set(sx, sy, sz);
+  m.castShadow = true;
+  if (outline) {
+    const o = new THREE.Mesh(geo, outlineMat);
+    o.scale.setScalar(outline);
+    m.add(o);
+  }
+  return m;
+}
+
+function limb(radius, mat) {
+  const m = new THREE.Mesh(CYL, mat);
+  m.castShadow = true;
+  m.userData.r = radius;
+  const o = new THREE.Mesh(CYL, outlineMat);
+  o.scale.set(1.22, 1.0, 1.22);
+  m.add(o);
+  return m;
+}
+
+const _a = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const _fwd = new THREE.Vector3(0, 0, 1);
+function placeLimb(m, a, b) {
+  _a.subVectors(b, a);
+  const len = _a.length() || 1e-4;
+  m.position.copy(a).addScaledVector(_a, 0.5);
+  m.scale.set(m.userData.r, len, m.userData.r);
+  m.quaternion.setFromUnitVectors(_up, _a.divideScalar(len));
+}
+
+function numberTexture(num, color, outline) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d');
+  ctx.font = '900 92px "Arial Black", Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = outline;
+  ctx.strokeText(String(num), 64, 70);
+  ctx.fillStyle = color;
+  ctx.fillText(String(num), 64, 70);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const hex = (n) => '#' + n.toString(16).padStart(6, '0');
+
+function buildHead(team, goalie) {
+  const head = new THREE.Group();
+  const skin = toon(team.skin);
+  const face = part(SPHERE, skin, 0.19, 0.19, 0.19);
+  face.position.set(0, -0.02, 0.05);
+  head.add(face);
+  const eyeW = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const eyeB = new THREE.MeshBasicMaterial({ color: 0x111111 });
+  for (const s of [-1, 1]) {
+    const e = new THREE.Mesh(SPHERE, eyeW);
+    e.scale.set(0.055, 0.065, 0.04);
+    e.position.set(s * 0.07, 0.0, 0.215);
+    head.add(e);
+    const p = new THREE.Mesh(SPHERE, eyeB);
+    p.scale.set(0.03, 0.036, 0.02);
+    p.position.set(s * 0.07, 0.0, 0.245);
+    head.add(p);
+    const brow = new THREE.Mesh(BOX, eyeB);
+    brow.scale.set(0.07, 0.016, 0.02);
+    brow.position.set(s * 0.07, 0.075, 0.225);
+    brow.rotation.z = s * -0.18;
+    head.add(brow);
+  }
+  const nose = new THREE.Mesh(SPHERE, skin);
+  nose.scale.set(0.035, 0.035, 0.04);
+  nose.position.set(0, -0.05, 0.24);
+  head.add(nose);
+  if (goalie) {
+    const mask = part(SPHERE, toon(0xf5f5f5), 0.235, 0.24, 0.245);
+    mask.position.set(0, 0.02, -0.02);
+    head.add(mask);
+    const paint = part(SPHERE, toon(team.primary), 0.237, 0.12, 0.2, 0);
+    paint.position.set(0, 0.12, -0.04);
+    head.add(paint);
+    const cageMat = new THREE.MeshBasicMaterial({ color: 0x333333 });
+    for (let i = -2; i <= 2; i++) {
+      const bar = new THREE.Mesh(BOX, cageMat);
+      bar.scale.set(0.012, 0.22, 0.012);
+      bar.position.set(i * 0.05, -0.02, 0.265 - Math.abs(i) * 0.015);
+      head.add(bar);
+    }
+    for (const y of [-0.08, 0.04]) {
+      const bar = new THREE.Mesh(BOX, cageMat);
+      bar.scale.set(0.22, 0.012, 0.012);
+      bar.position.set(0, y, 0.262);
+      head.add(bar);
+    }
+  } else {
+    const helmet = part(SPHERE, toon(team.primary), 0.225, 0.2, 0.235);
+    helmet.position.set(0, 0.07, -0.03);
+    head.add(helmet);
+    const visor = new THREE.Mesh(BOX, new THREE.MeshBasicMaterial({ color: 0x223344, transparent: true, opacity: 0.45 }));
+    visor.scale.set(0.3, 0.06, 0.05);
+    visor.position.set(0, 0.07, 0.21);
+    head.add(visor);
+  }
+  return head;
+}
+
+// ------------------------------------------------------------------ skater
+
+export function createSkaterModel(team, number, leftShot) {
+  const root = new THREE.Group();
+  const jersey = toon(team.primary);
+  const pantsM = toon(team.secondary);
+  const trimM = toon(team.trim);
+  const black = toon(0x1b1b1f);
+  const steel = new THREE.MeshStandardMaterial({ color: 0xdfe6ee, metalness: 0.9, roughness: 0.2 });
+
+  const pelvis = new THREE.Group();
+  root.add(pelvis);
+  const pants = part(SPHERE, pantsM, 0.3, 0.22, 0.24);
+  pants.position.y = 0.0;
+  pelvis.add(pants);
+  const torso = part(SPHERE, jersey, 0.34, 0.4, 0.27);
+  torso.position.y = 0.4;
+  pelvis.add(torso);
+  const stripe = part(CYL, trimM, 0.335, 0.07, 0.27, 0);
+  stripe.position.y = 0.17;
+  pelvis.add(stripe);
+  const stripe2 = part(CYL, pantsM, 0.325, 0.05, 0.262, 0);
+  stripe2.position.y = 0.11;
+  pelvis.add(stripe2);
+  for (const s of [-1, 1]) {
+    const sh = part(SPHERE, jersey, 0.16, 0.14, 0.16);
+    sh.position.set(s * 0.27, 0.62, 0);
+    pelvis.add(sh);
+  }
+  const numMat = new THREE.MeshBasicMaterial({ map: numberTexture(number, hex(team.trim), hex(team.secondary)), transparent: true });
+  const numBack = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.36), numMat);
+  numBack.position.set(0, 0.45, -0.275);
+  numBack.rotation.y = Math.PI;
+  pelvis.add(numBack);
+  const numFront = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), numMat);
+  numFront.position.set(0, 0.5, 0.27);
+  pelvis.add(numFront);
+
+  const head = buildHead(team, false);
+  pelvis.add(head);
+
+  const legs = [];
+  for (const s of [-1, 1]) {
+    const thigh = limb(0.1, pantsM);
+    const shin = limb(0.08, jersey);
+    const sock = limb(0.083, trimM);
+    const boot = part(BOX, black, 0.12, 0.14, 0.3, 1.1);
+    const blade = new THREE.Mesh(BOX, steel);
+    blade.scale.set(0.015, 0.05, 0.32);
+    blade.position.y = -0.09;
+    boot.add(blade);
+    root.add(thigh, shin, sock, boot);
+    legs.push({ s, thigh, shin, sock, boot });
+  }
+  const arms = [];
+  for (const s of [-1, 1]) {
+    const upper = limb(0.075, jersey);
+    const fore = limb(0.065, jersey);
+    const glove = part(BOX, pantsM, 0.12, 0.12, 0.16, 1.12);
+    root.add(upper, fore, glove);
+    arms.push({ s, upper, fore, glove });
+  }
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 1).translate(0, 0, 0.5), new THREE.MeshToonMaterial({ color: 0x2b2b2b, gradientMap }));
+  shaft.castShadow = true;
+  const tape = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.1).translate(0, 0, 0.05), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  shaft.add(tape);
+  const bladeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.08, 0.3).translate(0, 0.04, 0.12), new THREE.MeshToonMaterial({ color: 0xf5f5f5, gradientMap }));
+  bladeMesh.castShadow = true;
+  root.add(shaft, bladeMesh);
+
+  const side = leftShot ? 1 : -1; // blade side in local x
+  const v = {
+    hip: new THREE.Vector3(),
+    knee: new THREE.Vector3(),
+    ankle: new THREE.Vector3(),
+    foot: new THREE.Vector3(),
+    sh: new THREE.Vector3(),
+    elbow: new THREE.Vector3(),
+    hand: new THREE.Vector3(),
+    T: new THREE.Vector3(),
+    B: new THREE.Vector3(),
+    dir: new THREE.Vector3(),
+  };
+
+  let downT = 0;
+  let celebT = 0;
+
+  function toRoot(out, px, py, pz, lean, hipH) {
+    const c = Math.cos(lean);
+    const sn = Math.sin(lean);
+    return out.set(px, hipH + py * c - pz * sn, py * sn + pz * c);
+  }
+
+  return {
+    root,
+    update(sk, dt, time) {
+      root.visible = sk.visible;
+      if (!sk.visible) return;
+      root.position.set(sk.x, 0, sk.z);
+      root.rotation.y = sk.facing;
+
+      const speed = Math.hypot(sk.vx, sk.vz);
+      const amt = clamp(speed / 7, 0, 1);
+      const crouch = 0.06 + amt * 0.1 + sk.anim.windup * 0.06;
+      const hipH = 0.9 - crouch;
+      let lean = 0.18 + amt * 0.35 + sk.anim.accel * 0.08;
+      if (sk.backskating) lean = 0.15 + amt * 0.1;
+      if (sk.anim.stop > 0) lean = -0.05;
+
+      // celebration / falling
+      celebT = lerp(celebT, sk.celebrate ? 1 : 0, Math.min(1, dt * 6));
+      downT = lerp(downT, sk.state === 'down' ? 1 : 0, Math.min(1, dt * (sk.state === 'down' ? 9 : 3)));
+      lean = lerp(lean, -0.15, celebT);
+      root.rotation.x = downT * 1.35;
+      root.rotation.z = sk.anim.stop * 0.3 * (sk.anim.stopSide || 1);
+      root.position.y = downT * 0.2;
+
+      pelvis.position.set(0, hipH, 0);
+      pelvis.rotation.x = lean;
+      head.position.set(0, 0.92, 0.02);
+      head.rotation.x = -lean * 0.8;
+      head.rotation.y = clamp(sk.anim.look || 0, -0.8, 0.8);
+      pelvis.rotation.y = sk.anim.twist || 0;
+
+      // legs: stride (push out & back), C-cuts when skating backwards
+      const ph = sk.anim.stride;
+      for (const L of legs) {
+        const k = L.s;
+        const phase = ph + (k > 0 ? 0 : Math.PI);
+        const sn = Math.sin(phase);
+        const push = Math.max(0, sn);
+        const lift = Math.max(0, -sn);
+        let fx = k * (0.17 + push * 0.3 * amt);
+        let fz = -push * 0.22 * amt + lift * 0.12 * amt;
+        let fy = lift * 0.1 * amt;
+        if (sk.backskating) {
+          fx = k * (0.18 + push * 0.22 * amt);
+          fz = push * 0.25 * amt - 0.05;
+          fy = lift * 0.06 * amt;
+        }
+        if (sk.anim.stop > 0) {
+          fx = k * 0.26;
+          fz = k * 0.15 * (sk.anim.stopSide || 1);
+          fy = 0;
+        }
+        if (celebT > 0.5) {
+          fx = k * 0.2;
+          fz = 0;
+          fy = 0;
+        }
+        toRoot(v.hip, k * 0.13, -0.04, 0, lean, hipH);
+        v.foot.set(fx, 0.1 + fy, fz);
+        v.ankle.set(fx, 0.2 + fy, fz);
+        v.knee.addVectors(v.hip, v.ankle).multiplyScalar(0.5);
+        v.knee.z += 0.16 + crouch * 0.8;
+        v.knee.x += k * 0.03;
+        placeLimb(L.thigh, v.hip, v.knee);
+        placeLimb(L.shin, v.knee, v.ankle);
+        _a.lerpVectors(v.knee, v.ankle, 0.55);
+        placeLimb(L.sock, _a, v.ankle);
+        L.sock.scale.y *= 0.9;
+        L.boot.position.set(fx, 0.1 + fy, fz + 0.04);
+        L.boot.rotation.set(0, k * (push * 0.35 * amt), 0);
+      }
+
+      // stick: blade from entity, top of the stick near the chest
+      const b = sk.blade;
+      v.B.set(b.lx, b.ly, b.lz);
+      const w = sk.anim.windup;
+      toRoot(v.T, -side * 0.12 + side * w * 0.25, 0.5 + w * 0.3, 0.34 - w * 0.25, lean, hipH);
+      if (celebT > 0.01) {
+        const up = new THREE.Vector3(side * 0.15, 2.7, 0.5);
+        const top = new THREE.Vector3(-side * 0.15, 1.75, 0.15);
+        v.B.lerp(up, celebT);
+        v.T.lerp(top, celebT);
+      }
+      v.dir.subVectors(v.B, v.T);
+      const L = v.dir.length();
+      v.dir.divideScalar(L);
+      shaft.position.copy(v.T);
+      shaft.scale.set(1, 1, L);
+      shaft.quaternion.setFromUnitVectors(_fwd, v.dir);
+      // blade lies on ice, toe away from body
+      let hx = v.dir.x;
+      let hz = v.dir.z;
+      const hl = Math.hypot(hx, hz) || 1;
+      hx /= hl;
+      hz /= hl;
+      let px = -hz;
+      let pz = hx;
+      if (px * side < 0) {
+        px = -px;
+        pz = -pz;
+      }
+      bladeMesh.position.copy(v.B);
+      bladeMesh.rotation.set(0, Math.atan2(px, pz), 0);
+
+      // arms reach the grips
+      for (const A of arms) {
+        const k = A.s;
+        toRoot(v.sh, k * 0.28, 0.6, 0, lean, hipH);
+        const top = k === -side; // top hand is on the side opposite the blade
+        v.hand.copy(v.T).addScaledVector(v.dir, top ? 0.04 : 0.45);
+        if (celebT > 0.5 && !top) v.hand.set(k * 0.35, 1.95, 0.2);
+        v.elbow.addVectors(v.sh, v.hand).multiplyScalar(0.5);
+        v.elbow.x += k * 0.12;
+        v.elbow.y -= 0.08;
+        placeLimb(A.upper, v.sh, v.elbow);
+        placeLimb(A.fore, v.elbow, v.hand);
+        A.glove.position.copy(v.hand);
+        A.glove.quaternion.copy(shaft.quaternion);
+      }
+    },
+  };
+}
+
+// ------------------------------------------------------------------ goalie
+
+export function createGoalieModel(team) {
+  const root = new THREE.Group();
+  const jersey = toon(team.primary);
+  const pantsM = toon(team.secondary);
+  const padM = toon(0xf7f7f7);
+  const padTrim = toon(team.primary);
+  const black = toon(0x1b1b1f);
+
+  const pelvis = new THREE.Group();
+  root.add(pelvis);
+  const pants = part(SPHERE, pantsM, 0.34, 0.24, 0.28);
+  pelvis.add(pants);
+  const torso = part(SPHERE, jersey, 0.44, 0.45, 0.33);
+  torso.position.set(0, 0.42, 0.03);
+  pelvis.add(torso);
+  const stripe = part(CYL, toon(team.trim), 0.44, 0.07, 0.33, 0);
+  stripe.position.y = 0.18;
+  pelvis.add(stripe);
+  for (const s of [-1, 1]) {
+    const sh = part(SPHERE, jersey, 0.2, 0.17, 0.2);
+    sh.position.set(s * 0.33, 0.62, 0.02);
+    pelvis.add(sh);
+  }
+  const numMat = new THREE.MeshBasicMaterial({ map: numberTexture(1, hex(team.trim), hex(team.secondary)), transparent: true });
+  const num = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), numMat);
+  num.position.set(0, 0.45, -0.33);
+  num.rotation.y = Math.PI;
+  pelvis.add(num);
+  const head = buildHead(team, true);
+  pelvis.add(head);
+
+  const pads = [];
+  for (const s of [-1, 1]) {
+    const pad = part(BOX, padM, 0.27, 0.86, 0.2, 1.06);
+    const stripe1 = part(BOX, padTrim, 1.02, 0.08, 1.02, 0);
+    stripe1.position.y = 0.2;
+    pad.add(stripe1);
+    const stripe2 = part(BOX, padTrim, 1.02, 0.08, 1.02, 0);
+    stripe2.position.y = -0.15;
+    pad.add(stripe2);
+    const skate = part(BOX, black, 0.13, 0.12, 0.3);
+    root.add(pad, skate);
+    pads.push({ s, pad, skate });
+  }
+  const arms = [];
+  for (const s of [-1, 1]) {
+    const upper = limb(0.09, jersey);
+    const fore = limb(0.08, jersey);
+    root.add(upper, fore);
+    arms.push({ s, upper, fore });
+  }
+  // catching glove (left) and blocker (right)
+  const glove = new THREE.Group();
+  const gl = part(new THREE.CylinderGeometry(1, 1, 1, 16), padM, 0.17, 0.07, 0.17);
+  gl.rotation.x = Math.PI / 2;
+  glove.add(gl);
+  const pocket = part(new THREE.CylinderGeometry(1, 1, 1, 16), padTrim, 0.11, 0.075, 0.11, 0);
+  pocket.rotation.x = Math.PI / 2;
+  pocket.position.z = 0.01;
+  glove.add(pocket);
+  const blocker = part(BOX, padM, 0.2, 0.32, 0.06);
+  const bStripe = part(BOX, padTrim, 1.02, 0.15, 1.05, 0);
+  blocker.add(bStripe);
+  root.add(glove, blocker);
+  const stickShaft = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 1).translate(0, 0, 0.5), new THREE.MeshToonMaterial({ color: 0x333333, gradientMap }));
+  const paddle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.09, 0.42).translate(0, 0.045, 0), new THREE.MeshToonMaterial({ color: 0xf5f5f5, gradientMap }));
+  stickShaft.castShadow = paddle.castShadow = true;
+  root.add(stickShaft, paddle);
+
+  const v = {
+    hip: new THREE.Vector3(),
+    sh: new THREE.Vector3(),
+    elbow: new THREE.Vector3(),
+    hand: new THREE.Vector3(),
+    T: new THREE.Vector3(),
+    B: new THREE.Vector3(),
+    dir: new THREE.Vector3(),
+  };
+
+  return {
+    root,
+    update(gk) {
+      root.visible = gk.visible;
+      if (!gk.visible) return;
+      root.position.set(gk.x, 0, gk.z);
+      root.rotation.y = gk.facing;
+      const b = gk.butterfly;
+      const hipH = lerp(0.72, 0.4, b);
+      pelvis.position.set(0, hipH, -0.02);
+      pelvis.rotation.x = lerp(0.3, 0.12, b);
+      head.position.set(0, 0.95, 0.02);
+      head.rotation.x = -0.3;
+
+      for (const P of pads) {
+        const k = P.s;
+        // standing: vertical pads in front of legs; butterfly: flared flat on the ice
+        const sx = lerp(k * 0.2, k * 0.46, b);
+        const sy = lerp(0.43, 0.13, b);
+        const sz = lerp(0.1, 0.02, b);
+        P.pad.position.set(sx, sy, sz);
+        P.pad.rotation.set(lerp(0.05, 0.0, b), lerp(0, k * -0.25, b), lerp(0, k * 1.42, b));
+        P.skate.position.set(lerp(k * 0.2, k * 0.75, b), lerp(0.06, 0.08, b), lerp(0.02, -0.1, b));
+        P.skate.rotation.set(0, lerp(0, k * 1.2, b), 0);
+      }
+
+      const toRoot = (out, x, y, z) => {
+        const lean = pelvis.rotation.x;
+        const c = Math.cos(lean);
+        const s = Math.sin(lean);
+        return out.set(x, hipH - 0.02 + y * c - z * s, y * s + z * c);
+      };
+      glove.position.set(gk.glove.lx, gk.glove.ly, gk.glove.lz);
+      glove.rotation.set(0, 0.3, 0);
+      blocker.position.set(gk.blocker.lx, gk.blocker.ly, gk.blocker.lz);
+      blocker.rotation.set(0, -0.2, 0);
+
+      // stick from blocker to the paddle on the ice
+      v.T.set(gk.blocker.lx + 0.02, gk.blocker.ly - 0.05, gk.blocker.lz);
+      v.B.set(gk.stick.lx, 0.0, gk.stick.lz);
+      v.dir.subVectors(v.B, v.T);
+      const L = v.dir.length();
+      v.dir.divideScalar(L);
+      stickShaft.position.copy(v.T);
+      stickShaft.scale.set(1, 1, L);
+      stickShaft.quaternion.setFromUnitVectors(_fwd, v.dir);
+      paddle.position.set(v.B.x + 0.15, 0.005, v.B.z);
+      paddle.rotation.set(0, Math.PI / 2, 0);
+
+      for (const A of arms) {
+        const k = A.s;
+        toRoot(v.sh, k * 0.34, 0.6, 0.02);
+        const target = k > 0 ? gk.glove : gk.blocker;
+        v.hand.set(target.lx - k * 0.05, target.ly, target.lz - 0.05);
+        v.elbow.addVectors(v.sh, v.hand).multiplyScalar(0.5);
+        v.elbow.x += k * 0.12;
+        v.elbow.y -= 0.1;
+        placeLimb(A.upper, v.sh, v.elbow);
+        placeLimb(A.fore, v.elbow, v.hand);
+      }
+    },
+  };
+}
+
+// ------------------------------------------------------------------ puck mesh
+
+export function createPuckModel() {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.0254, 20), new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.5 }));
+  m.castShadow = true;
+  m.position.y = 0.0127;
+  g.add(m);
+  // glow ring to make the puck readable from the broadcast camera
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.06, 0.1, 24),
+    new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.003;
+  g.add(ring);
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(0.05, 16),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  return { group: g, puck: m, ring, shadow };
+}
