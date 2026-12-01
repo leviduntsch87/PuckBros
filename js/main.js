@@ -4,7 +4,7 @@ import { buildRink, roundedRectPoints } from './rink.js';
 import { Game } from './game.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
-import { Party } from './net.js';
+import { Party, Directory } from './net.js';
 
 // ------------------------------------------------------------------ renderer & scene
 const canvas = document.getElementById('view');
@@ -471,7 +471,60 @@ function showPartyPanel(which) {
   $('party').classList.remove('hidden');
   $('partyEntry').classList.toggle('hidden', which !== 'entry');
   $('partyLobby').classList.toggle('hidden', which !== 'lobby');
+  $('partyBrowse').classList.toggle('hidden', which !== 'browse');
+  if (which === 'browse') openDirectory();
+  updatePublishing();
 }
+
+// ---- public games directory
+let directory = null;
+function openDirectory() {
+  if (!window.Peer) return;
+  if (!directory) directory = new Directory((items) => renderBrowse(items));
+  directory.open();
+}
+// host: keep our listing up to date (only while public, unlocked, not full and in the lobby)
+function updatePublishing() {
+  const browseOpen = !$('partyBrowse').classList.contains('hidden') && !$('party').classList.contains('hidden');
+  const listed = !!(party && party.active && party.isHost && party.isPublic && !party.locked && !party.inGame && party.members.length < party.maxPlayers);
+  if (listed) {
+    openDirectory();
+    directory.publish(party.listing());
+  } else if (directory) {
+    directory.unpublish();
+    if (!browseOpen) directory.close();
+  }
+}
+function renderBrowse(items) {
+  if ($('partyBrowse').classList.contains('hidden')) return;
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const modeName = { '1v1': '1 v 1', '2v2': '2 v 2', '3v3': '3 v 3', shootout: 'Shootout' };
+  const list = (items || []).filter((x) => x && x.code && TEAMS[x.home] && TEAMS[x.away]);
+  $('pPublicList').innerHTML = list
+    .map(
+      (x) =>
+        `<tr><td>${esc(x.host).slice(0, 40)}</td><td>${modeName[x.mode] || ''} · ${TEAMS[x.home].short} vs ${TEAMS[x.away].short}</td>` +
+        `<td>${x.players}/${x.max}</td><td><button class="join-btn" data-code="${esc(x.code)}" ${x.players >= x.max ? 'disabled' : ''}>JOIN</button></td></tr>`
+    )
+    .join('');
+  $('pPublicList').querySelectorAll('.join-btn').forEach((b) => {
+    b.onclick = () => {
+      $('pCodeIn').value = b.dataset.code;
+      showPartyPanel('entry');
+      $('pJoinBtn').click();
+    };
+  });
+  setStatus('pBrowseStatus', list.length ? '' : 'No public games right now. Host one and tick "Public" so others can find it!');
+}
+$('pBrowseBtn').onclick = () => {
+  myName();
+  setStatus('pBrowseStatus', 'Looking for games…');
+  $('pPublicList').innerHTML = '';
+  showPartyPanel('browse');
+};
+$('pBrowseBack').onclick = () => showPartyPanel('entry');
+$('pPublic').onchange = () => party && party.isHost && party.setPublic($('pPublic').checked);
+$('pLocked').onchange = () => party && party.isHost && party.setLocked($('pLocked').checked);
 function setStatus(id, text, err = false) {
   $(id).textContent = text || '';
   $(id).classList.toggle('err', !!err);
@@ -551,8 +604,10 @@ function disposeGame() {
 }
 
 function leaveParty() {
+  if (directory) directory.unpublish();
   if (party) party.leave();
   party = null;
+  updatePublishing();
   disposeGame();
   $('party').classList.add('hidden');
   $('menu').classList.remove('hidden');
@@ -574,6 +629,7 @@ $('partyBtn').onclick = () => {
   setStatus('pStatus', '');
 };
 $('pBackBtn').onclick = () => {
+  if (directory) directory.close();
   $('party').classList.add('hidden');
   $('menu').classList.remove('hidden');
 };
@@ -672,10 +728,23 @@ function renderLobby() {
         ? `<select data-k="pos">${positions.map(([v, l]) => `<option value="${v}" ${m.pos === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
         : posLabel;
       const esc = m.name.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-      return `<tr><td>${esc}${tags}</td><td>${teamSel}</td><td>${posSel}</td></tr>`;
+      const kick = party.isHost && !mine ? `<button class="kick-btn" data-kick="${m.id}">Kick</button>` : '';
+      return `<tr><td>${esc}${tags}</td><td>${teamSel}</td><td>${posSel}</td><td>${kick}</td></tr>`;
     })
     .join('');
   $('pMembers').innerHTML = rows;
+  $('pMembers').querySelectorAll('.kick-btn').forEach((b) => {
+    b.onclick = () => party.kick(b.dataset.kick);
+  });
+  $('pHostToggles').classList.toggle('hidden', !party.isHost);
+  $('pPublic').checked = party.isPublic;
+  $('pLocked').checked = party.locked;
+  $('pAccess').textContent = party.locked
+    ? '🔒 This party is locked — nobody new can join.'
+    : party.isPublic
+      ? '🌐 Public — anyone can find this party in "Find public games".'
+      : '🔑 Private — only people with the code or invite link can join.';
+  updatePublishing();
   $('pMembers').querySelectorAll('select').forEach((sel) => {
     sel.onchange = () => {
       const me2 = party.members.find((m) => m.id === party.myId);
@@ -707,6 +776,7 @@ function hostStart() {
   disposeGame();
   game = new Game(scene, { ...s, online: true, humans, localId: 'host' }, hostHooks);
   party.inGame = true;
+  updatePublishing();
   netQueue = [];
   party.broadcast({ t: 'start', settings: { ...s, online: true, humans, roster: game.rosterData() } });
   $('party').classList.add('hidden');

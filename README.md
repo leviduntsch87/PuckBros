@@ -22,7 +22,13 @@ Then open http://localhost:8000. It also works as-is on GitHub Pages.
 3. In the lobby, everyone picks their team and position. Friends can play on the same team or against each other.
 4. The host clicks **START GAME**. **Bots play every empty spot**, goalies included.
 
-How it works: the host's browser runs the game and streams it to everyone else, peer-to-peer over WebRTC (PeerJS). There's no game server, so it works from GitHub Pages. If the host leaves, the party ends. If a guest leaves, a bot takes over their player. Some strict school or office networks block peer-to-peer connections. If joining keeps failing, try a different network.
+**Public, private, locked:**
+- Parties start **private**: only people with the code or link can join.
+- Tick **🌐 Public** in the lobby to list your party under **Find public games**, so anyone can join.
+- Tick **🔒 Lock party** to stop anyone new from joining.
+- As host, you can **Kick** any player from the lobby.
+
+How it works: the host's browser runs the game and streams it to everyone else, peer-to-peer over WebRTC (PeerJS). There's no game server, so it works from GitHub Pages. The public game list is kept by one of the players' browsers, and another browser takes over automatically if that player leaves. If the host leaves, the party ends. If a guest leaves, a bot takes over their player. Some strict school or office networks block peer-to-peer connections. If joining keeps failing, try a different network.
 
 ## Rules
 - Three periods, and the teams switch ends each period. A tie goes to sudden-death **overtime**, then a **shootout**.

@@ -102,7 +102,22 @@
           </div>
         </div>
         <p id="pStatus" class="status"></p>
-        <div class="menu-actions"><button id="pBackBtn" class="ghost-btn">Back</button></div>
+        <div class="menu-actions">
+          <button id="pBrowseBtn" class="ghost-btn party-btn">🌐 Find public games</button>
+          <button id="pBackBtn" class="ghost-btn">Back</button>
+        </div>
+      </div>
+
+      <div id="partyBrowse" class="hidden">
+        <p class="tag">Public games anyone can join. Bots fill the empty spots.</p>
+        <table class="statgrid lobby-table">
+          <thead><tr><th>Host</th><th>Game</th><th>Players</th><th></th></tr></thead>
+          <tbody id="pPublicList"></tbody>
+        </table>
+        <p id="pBrowseStatus" class="status">Looking for games…</p>
+        <div class="menu-actions">
+          <button id="pBrowseBack" class="ghost-btn">Back</button>
+        </div>
       </div>
 
       <div id="partyLobby" class="hidden">
@@ -124,10 +139,15 @@
           </div>
         </div>
         <table class="statgrid lobby-table">
-          <thead><tr><th>Player</th><th>Team</th><th>Position</th></tr></thead>
+          <thead><tr><th>Player</th><th>Team</th><th>Position</th><th></th></tr></thead>
           <tbody id="pMembers"></tbody>
         </table>
         <p class="small" id="pBotsNote"></p>
+        <div class="toggles" id="pHostToggles">
+          <label class="tog"><input type="checkbox" id="pPublic" /> 🌐 Public — anyone can find and join</label>
+          <label class="tog"><input type="checkbox" id="pLocked" /> 🔒 Lock party — no new players</label>
+        </div>
+        <p class="small" id="pAccess"></p>
         <p id="pLobbyStatus" class="status"></p>
         <div class="menu-actions">
           <button id="pStartBtn" class="big-btn">START GAME</button>

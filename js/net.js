@@ -36,6 +36,8 @@ export class Party {
     this.settings = null;
     this.inGame = false;
     this.maxPlayers = 8;
+    this.locked = false; // host: nobody new can join
+    this.isPublic = false; // host: listed in "Find public games"
   }
 
   get active() {
@@ -87,6 +89,7 @@ export class Party {
     const id = conn.peer;
     if (msg.t === 'hello') {
       if (this.inGame) return conn.send({ t: 'deny', why: 'That game has already started. Ask the host to go back to the lobby.' });
+      if (this.locked) return conn.send({ t: 'deny', why: 'That party is locked.' });
       if (this.members.length >= this.maxPlayers) return conn.send({ t: 'deny', why: 'That party is full.' });
       this.conns.set(id, conn);
       const counts = [0, 1].map((t) => this.members.filter((m) => m.team === t).length);
@@ -123,7 +126,47 @@ export class Party {
 
   sendLobby() {
     if (!this.isHost) return;
-    this.broadcast({ t: 'lobby', members: this.members, settings: this.settings, code: this.code });
+    this.broadcast({ t: 'lobby', members: this.members, settings: this.settings, code: this.code, locked: this.locked, isPublic: this.isPublic });
+  }
+
+  // host: remove a player from the party
+  kick(id) {
+    const c = this.conns.get(id);
+    if (!c) return;
+    try {
+      c.send({ t: 'kicked' });
+    } catch (e) {
+      /* already gone */
+    }
+    // give the message a moment to arrive before hanging up
+    setTimeout(() => c.close(), 300);
+    this.dropGuest(id);
+  }
+
+  setLocked(v) {
+    this.locked = !!v;
+    this.h.lobby && this.h.lobby();
+    this.sendLobby();
+  }
+
+  setPublic(v) {
+    this.isPublic = !!v;
+    this.h.lobby && this.h.lobby();
+    this.sendLobby();
+  }
+
+  // what "Find public games" shows for this party
+  listing() {
+    const s = this.settings || {};
+    return {
+      code: this.code,
+      host: (this.members[0] && this.members[0].name) || 'Host',
+      mode: s.mode,
+      home: s.home,
+      away: s.away,
+      players: this.members.length,
+      max: this.maxPlayers,
+    };
   }
 
   setSettings(s) {
@@ -173,7 +216,7 @@ export class Party {
         });
         conn.on('close', () => {
           if (settled && this.peer) {
-            this.h.closed && this.h.closed('The host left the party.');
+            this.h.closed && this.h.closed(this.kickedOut ? 'The host removed you from the party.' : 'The host left the party.');
             this.leave();
           } else fail('The host closed the connection.');
         });
@@ -183,9 +226,14 @@ export class Party {
 
   onGuestData(msg) {
     switch (msg.t) {
+      case 'kicked':
+        this.kickedOut = true;
+        break;
       case 'lobby':
         this.members = msg.members;
         this.settings = msg.settings;
+        this.locked = !!msg.locked;
+        this.isPublic = !!msg.isPublic;
         this.inGame = false;
         this.h.lobby && this.h.lobby();
         break;
@@ -238,5 +286,167 @@ export class Party {
     this.members = [];
     this.inGame = false;
     if (p && !p.destroyed) p.destroy();
+  }
+}
+
+
+// ===================================================================== public games
+// There is no game server, so the list of public parties is kept by one of the players'
+// browsers: whoever grabs the well-known directory ID first. Everyone else connects to it.
+// If that player leaves, the next browser to notice takes the ID over, and hosts simply
+// re-register (they refresh their listing every few seconds anyway).
+
+const DIR_ID = 'puckbros-directory-v1';
+const LISTING_TTL = 20000;
+
+export class Directory {
+  constructor(onList) {
+    this.onList = onList;
+    this.peer = null;
+    this.isDir = false;
+    this.conn = null;
+    this.listings = new Map(); // directory only: code -> { listing, at }
+    this.clients = new Set(); // directory only
+    this.mine = null; // listing we publish
+    this.timer = null;
+    this.closed = true;
+    this.lastList = [];
+  }
+
+  open() {
+    if (!this.closed) return;
+    this.closed = false;
+    this.connect();
+    this.timer = setInterval(() => this.tick(), 4000);
+  }
+
+  close() {
+    this.closed = true;
+    clearInterval(this.timer);
+    this.timer = null;
+    this.teardown();
+  }
+
+  teardown() {
+    const p = this.peer;
+    this.peer = null;
+    this.conn = null;
+    this.isDir = false;
+    this.clients.clear();
+    if (p && !p.destroyed) p.destroy();
+  }
+
+  retrySoon() {
+    if (this.closed) return;
+    this.teardown();
+    setTimeout(() => !this.closed && !this.peer && this.connect(), 800 + Math.random() * 2200);
+  }
+
+  connect() {
+    if (this.closed || this.peer) return;
+    // try to become the directory
+    const dir = new window.Peer(DIR_ID, peerOptions());
+    this.peer = dir;
+    dir.on('open', () => {
+      this.isDir = true;
+      this.listings.clear();
+      dir.on('connection', (c) => {
+        c.on('open', () => {
+          this.clients.add(c);
+          c.on('data', (m) => this.onDirData(c, m));
+          c.on('close', () => this.clients.delete(c));
+          c.on('error', () => this.clients.delete(c));
+        });
+      });
+      this.tick();
+    });
+    dir.on('error', (e) => {
+      if (this.peer !== dir) return;
+      if (e.type === 'unavailable-id') {
+        // someone else is the directory: connect to them
+        dir.destroy();
+        this.peer = null;
+        this.joinDirectory();
+      } else if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' || e.type === 'socket-closed') {
+        this.retrySoon();
+      }
+    });
+    dir.on('disconnected', () => {
+      if (this.peer === dir && !dir.destroyed) dir.reconnect();
+    });
+  }
+
+  joinDirectory() {
+    const p = new window.Peer(peerOptions());
+    this.peer = p;
+    // allow extra time for the first connection; after that expect regular replies
+    this.lastHeard = Date.now() + 18000;
+    p.on('open', () => {
+      const c = p.connect(DIR_ID, { reliable: true });
+      c.on('open', () => {
+        this.conn = c;
+        this.lastHeard = Date.now();
+        this.tick();
+      });
+      c.on('data', (m) => {
+        this.lastHeard = Date.now();
+        if (m.t === 'list') this.emit(m.items);
+      });
+      c.on('close', () => this.peer === p && this.retrySoon());
+      c.on('error', () => this.peer === p && this.retrySoon());
+    });
+    p.on('error', (e) => {
+      if (this.peer !== p) return;
+      // the directory vanished (or never answered): try to take over
+      this.retrySoon();
+      void e;
+    });
+  }
+
+  onDirData(c, m) {
+    if (m.t === 'reg' && m.listing && typeof m.listing.code === 'string') {
+      this.listings.set(m.listing.code, { listing: m.listing, at: Date.now() });
+    } else if (m.t === 'unreg') {
+      this.listings.delete(m.code);
+    }
+    if (m.t === 'list?' || m.t === 'reg' || m.t === 'unreg') c.send({ t: 'list', items: this.items() });
+  }
+
+  items() {
+    const now = Date.now();
+    for (const [k, v] of this.listings) if (now - v.at > LISTING_TTL) this.listings.delete(k);
+    return [...this.listings.values()].map((v) => v.listing);
+  }
+
+  emit(items) {
+    this.lastList = items;
+    this.onList && this.onList(items);
+  }
+
+  publish(listing) {
+    this.mine = listing;
+    this.tick();
+  }
+
+  unpublish() {
+    const code = this.mine && this.mine.code;
+    this.mine = null;
+    if (!code) return;
+    if (this.isDir) this.listings.delete(code);
+    else if (this.conn && this.conn.open) this.conn.send({ t: 'unreg', code });
+  }
+
+  tick() {
+    if (this.isDir) {
+      if (this.mine) this.listings.set(this.mine.code, { listing: this.mine, at: Date.now() });
+      this.emit(this.items());
+    } else if (this.peer) {
+      // a directory that vanished without saying goodbye: take over
+      if (Date.now() - this.lastHeard > 12000) return this.retrySoon();
+      if (this.conn && this.conn.open) {
+        if (this.mine) this.conn.send({ t: 'reg', listing: this.mine });
+        else this.conn.send({ t: 'list?' });
+      }
+    }
   }
 }
