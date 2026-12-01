@@ -66,7 +66,7 @@ function updateMarker(t) {
   marker.visible = !!(c && c.visible && game.state !== 'gameover');
   if (!marker.visible) return;
   marker.position.set(c.x, 0, c.z);
-  arrow.position.y = (c.isGoalie ? 2.0 : 2.35) + Math.sin(t * 6) * 0.08;
+  arrow.position.y = (c.isGoalie ? 1.85 : 2.05) + Math.sin(t * 6) * 0.08;
   ringMesh.material.color.setHex(c.hasPuck && c.hasPuck() ? 0xff9100 : 0xffeb3b);
 }
 function spawn(x, y, z, vx, vy, vz, life) {

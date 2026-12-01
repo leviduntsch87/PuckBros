@@ -35,7 +35,7 @@ export const PUCK = {
 };
 
 export const SKATER = {
-  R: 0.42,
+  R: 0.38,
   MASS: 88,
   WALK: 8.6,        // cruising top speed (m/s)
   SPRINT: 11.6,      // sprint top speed

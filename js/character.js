@@ -15,6 +15,10 @@ function toon(color) {
 }
 const outlineMat = new THREE.MeshBasicMaterial({ color: 0x0d0d14, side: THREE.BackSide });
 
+// Characters are drawn smaller than life so the net looks big next to them.
+export const SKATER_SCALE = 0.84;
+export const GOALIE_SCALE = 0.9;
+
 const SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 12);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -335,6 +339,7 @@ export function createSkaterModel(team, number, leftShot) {
       if (!sk.visible) return;
       root.position.set(sk.x, 0, sk.z);
       root.rotation.y = sk.facing;
+      root.scale.setScalar(SKATER_SCALE);
 
       const speed = Math.hypot(sk.vx, sk.vz);
       const amt = clamp(speed / 7, 0, 1);
@@ -407,7 +412,7 @@ export function createSkaterModel(team, number, leftShot) {
 
       // stick: blade from entity, top of the stick near the chest
       const b = sk.blade;
-      v.B.set(b.lx, b.ly, b.lz);
+      v.B.set(b.lx / SKATER_SCALE, b.ly / SKATER_SCALE, b.lz / SKATER_SCALE);
       const w = sk.anim.windup;
       toRoot(v.T, -side * 0.12 + side * w * 0.25, 0.5 + w * 0.3, 0.34 - w * 0.25, lean, hipH);
       if (celebT > 0.01) {
@@ -636,6 +641,8 @@ export function createGoalieModel(team) {
       if (!gk.visible) return;
       root.position.set(gk.x, 0, gk.z);
       root.rotation.y = gk.facing;
+      root.scale.setScalar(GOALIE_SCALE);
+      const S = 1 / GOALIE_SCALE;
       const b = gk.butterfly;
       const hipH = lerp(0.72, 0.4, b);
       pelvis.position.set(0, hipH, -0.02);
@@ -646,10 +653,11 @@ export function createGoalieModel(team) {
       for (const P of pads) {
         const k = P.s;
         // standing: vertical pads in front of legs; butterfly: flared flat on the ice
-        const sx = lerp(k * 0.17, k * 0.44, b);
-        const sy = lerp(0.43, 0.13, b);
+        const sx = lerp(k * 0.215, k * 0.52, b);
+        const sy = lerp(0.5, 0.15, b);
         const sz = lerp(0.1, 0.02, b);
         P.pad.position.set(sx, sy, sz);
+        P.pad.scale.set(1.45, 1.17, 1.3);
         P.pad.rotation.set(lerp(0.05, 0.0, b), lerp(0, k * -0.25, b), lerp(0, k * 1.42, b));
         P.skate.position.set(lerp(k * 0.2, k * 0.75, b), lerp(0.06, 0.08, b), lerp(0.02, -0.1, b));
         P.skate.rotation.set(0, lerp(0, k * 1.2, b), 0);
@@ -661,14 +669,14 @@ export function createGoalieModel(team) {
         const s = Math.sin(lean);
         return out.set(x, hipH - 0.02 + y * c - z * s, y * s + z * c);
       };
-      glove.position.set(gk.glove.lx, gk.glove.ly, gk.glove.lz);
+      glove.position.set(gk.glove.lx * S, gk.glove.ly * S, gk.glove.lz * S);
       glove.rotation.set(0, 0.3, 0);
-      blocker.position.set(gk.blocker.lx, gk.blocker.ly, gk.blocker.lz);
+      blocker.position.set(gk.blocker.lx * S, gk.blocker.ly * S, gk.blocker.lz * S);
       blocker.rotation.set(0, -0.2, 0);
 
       // stick from blocker to the paddle on the ice
-      v.T.set(gk.blocker.lx + 0.02, gk.blocker.ly - 0.05, gk.blocker.lz);
-      v.B.set(gk.stick.lx, 0.0, gk.stick.lz);
+      v.T.set(gk.blocker.lx * S + 0.02, gk.blocker.ly * S - 0.05, gk.blocker.lz * S);
+      v.B.set(gk.stick.lx * S, 0.0, gk.stick.lz * S);
       v.dir.subVectors(v.B, v.T);
       const L = v.dir.length();
       v.dir.divideScalar(L);
@@ -682,7 +690,7 @@ export function createGoalieModel(team) {
         const k = A.s;
         toRoot(v.sh, k * 0.34, 0.6, 0.02);
         const target = k > 0 ? gk.glove : gk.blocker;
-        v.hand.set(target.lx - k * 0.05, target.ly, target.lz - 0.05);
+        v.hand.set(target.lx * S - k * 0.05, target.ly * S, target.lz * S - 0.05);
         v.elbow.addVectors(v.sh, v.hand).multiplyScalar(0.5);
         v.elbow.x += k * 0.12;
         v.elbow.y -= 0.1;

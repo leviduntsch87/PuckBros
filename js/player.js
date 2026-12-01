@@ -28,7 +28,7 @@ export class Skater {
     this.input = emptyInput();
     this.controlled = false;
     this.stamina = 1;
-    this.bodyRadius = 0.3;
+    this.bodyRadius = 0.26;
     this.blade = { lx: this.side * 0.38, ly: 0.02, lz: 0.85 };
     this.anim = { stride: Math.random() * 6, windup: 0, accel: 0, stop: 0, stopSide: 1, twist: 0, look: 0, follow: 0 };
     this.celebrate = false;
