@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three.module.js';
-import { RINK, TEAMS, clamp } from './constants.js';
+import { RINK, GOAL, TEAMS, clamp } from './constants.js';
 import { buildRink, roundedRectPoints } from './rink.js';
 import { Game } from './game.js';
 import { Input } from './input.js';
@@ -184,9 +184,66 @@ function updateParticles(dt) {
   }
   pGeo.attributes.position.needsUpdate = true;
 }
+// goal light: green goal mouth + a target where the puck went in
+const GREEN = 0x22ff66;
+const goalFx = new THREE.Group();
+const gfxAdd = (m) => ((m.renderOrder = 998), goalFx.add(m), m);
+const gfxMouthMat = new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
+const gfxMouth = gfxAdd(new THREE.Mesh(new THREE.PlaneGeometry(GOAL.HW * 2, GOAL.H), gfxMouthMat));
+gfxMouth.position.y = GOAL.H / 2;
+const gfxFrameMat = new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+for (const [w, h, y, z] of [[0.1, GOAL.H + 0.1, GOAL.H / 2, -GOAL.HW], [0.1, GOAL.H + 0.1, GOAL.H / 2, GOAL.HW], [GOAL.HW * 2 + 0.1, 0.1, GOAL.H, 0], [GOAL.HW * 2 + 0.1, 0.05, 0.025, 0]]) {
+  const m = gfxAdd(new THREE.Mesh(new THREE.PlaneGeometry(w, h), gfxFrameMat));
+  m.material = gfxFrameMat;
+  m.position.set(z, y, 0.01);
+}
+const gfxTargetMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+const gfxTarget = new THREE.Group();
+for (const [r0, r1] of [[0.05, 0.075], [0.13, 0.155], [0.21, 0.23]]) gfxTarget.add(new THREE.Mesh(new THREE.RingGeometry(r0, r1, 32), gfxTargetMat));
+gfxTarget.add(new THREE.Mesh(new THREE.CircleGeometry(0.025, 12), gfxTargetMat));
+for (const r of [0, Math.PI / 2]) {
+  const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.012), gfxTargetMat);
+  bar.rotation.z = r;
+  gfxTarget.add(bar);
+}
+gfxTarget.children.forEach((m) => (m.renderOrder = 999));
+goalFx.add(gfxTarget);
+goalFx.visible = false;
+scene.add(goalFx);
+let goalFxT = 0;
+function startGoalFx(e) {
+  const s = e.side || 1;
+  goalFx.position.set(s * (RINK.GOAL_X - 0.01), 0, 0);
+  // planes face the rink
+  goalFx.rotation.y = s > 0 ? -Math.PI / 2 : Math.PI / 2;
+  // the group's local x runs along world z (flipped at the -x net)
+  gfxTarget.position.set(s * (e.z || 0), e.y || 0.3, 0.03);
+  goalFxT = 3.6;
+  goalFx.visible = true;
+}
+function updateGoalFx(dt, t) {
+  if (goalFxT <= 0) return;
+  goalFxT -= dt;
+  if (goalFxT <= 0 || !game) {
+    goalFx.visible = false;
+    goalFxT = 0;
+    return;
+  }
+  const fade = Math.min(1, goalFxT / 0.8);
+  const intro = Math.min(1, (3.6 - goalFxT) / 0.25);
+  const flash = 0.75 + Math.sin(t * 14) * 0.25;
+  gfxMouthMat.opacity = 0.55 * fade * flash * intro;
+  gfxFrameMat.opacity = fade * intro;
+  gfxTargetMat.opacity = fade * intro;
+  // the rings pop in big and settle on the spot
+  gfxTarget.scale.setScalar(1 + Math.max(0, 1 - (3.6 - goalFxT) / 0.35) * 2.5 + Math.sin(t * 8) * 0.04);
+}
+
 let sprayBudget = 0;
 function fx(e) {
-  if (e.type === 'spray') {
+  if (e.type === 'goalfx') {
+    startGoalFx(e);
+  } else if (e.type === 'spray') {
     if (sprayBudget <= 0) return;
     sprayBudget--;
     for (let i = 0; i < 2; i++) {
@@ -483,7 +540,7 @@ const myName = () => {
 };
 const plainFx = (e) => {
   const o = { type: e.type };
-  for (const k of ['x', 'z', 'vx', 'vz', 'power', 'slap']) if (typeof e[k] === 'number' || typeof e[k] === 'boolean') o[k] = e[k];
+  for (const k of ['x', 'y', 'z', 'vx', 'vz', 'power', 'slap', 'side']) if (typeof e[k] === 'number' || typeof e[k] === 'boolean') o[k] = e[k];
   return o;
 };
 function currentSettings() {
@@ -1209,6 +1266,7 @@ function frame(now) {
   updateParticles(dt);
   updateMarker(now / 1000);
   updateAimTarget(now / 1000);
+  updateGoalFx(dt, now / 1000);
   updateNameTags();
   updateCamera(dt);
   arena.jumboGroup.visible = !(game && camMode === 2);

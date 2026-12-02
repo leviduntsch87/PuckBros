@@ -503,7 +503,14 @@ export class Game {
     return false;
   }
 
+  // NHL-style goal light: the goal mouth glows green with a target where it went in
+  goalFx() {
+    const p = this.puck;
+    this.events.push({ type: 'goalfx', side: Math.sign(p.x) || 1, y: clamp(p.y, 0.04, GOAL.H - 0.04), z: clamp(p.z, -GOAL.HW + 0.04, GOAL.HW - 0.04) });
+  }
+
   goalScored(team) {
+    this.goalFx();
     if (this.training) return this.trainingGoal();
     const puck = this.puck;
     this.state = 'goal';
@@ -629,6 +636,7 @@ export class Game {
     so.count[team]++;
     if (scored && this.settings.mode === 'shootout') this.score[team]++;
     if (scored) {
+      this.goalFx();
       this.sound('horn');
       this.sound('goal', { team });
       this.excitement = 1;
@@ -827,8 +835,8 @@ export class Game {
         const a = this.attackDir[c.team];
         const dt = this.frameDt || 1 / 60;
         // the shooter's right is +z when attacking +x
-        c.aimPt.z = clamp(c.aimPt.z + ui.right * a * 1.9 * dt, -0.8, 0.8);
-        c.aimPt.y = clamp(c.aimPt.y + ui.fwd * 1.5 * dt, 0.08, 1.1);
+        c.aimPt.z = clamp(c.aimPt.z + ui.right * a * 4.2 * dt, -0.8, 0.8);
+        c.aimPt.y = clamp(c.aimPt.y + ui.fwd * 3.2 * dt, 0.08, 1.1);
         inp.aim = { z: c.aimPt.z, y: c.aimPt.y };
         // while aiming, the stick steers the target and the skater just glides
         inp.mx = inp.mz = 0;
