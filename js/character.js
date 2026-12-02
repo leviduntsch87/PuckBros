@@ -415,7 +415,7 @@ export function createSkaterModel(team, number, leftShot) {
   shaft.castShadow = true;
   const tape = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.1).translate(0, 0, 0.05), new THREE.MeshBasicMaterial({ color: 0xffffff }));
   shaft.add(tape);
-  const bladeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.08, 0.3).translate(0, 0.04, 0.12), new THREE.MeshToonMaterial({ color: 0xf5f5f5, gradientMap }));
+  const bladeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.08, 0.3).translate(0, 0.04, 0.06), new THREE.MeshToonMaterial({ color: 0xf5f5f5, gradientMap }));
   bladeMesh.castShadow = true;
   root.add(shaft, bladeMesh);
 
@@ -532,12 +532,8 @@ export function createSkaterModel(team, number, leftShot) {
         v.T.lerp(top, celebT);
       }
       v.dir.subVectors(v.B, v.T);
-      const L = v.dir.length();
-      v.dir.divideScalar(L);
-      shaft.position.copy(v.T);
-      shaft.scale.set(1, 1, L);
-      shaft.quaternion.setFromUnitVectors(_fwd, v.dir);
-      // blade lies on ice, toe away from body
+      // blade lies on the ice with its toe away from the body; the puck sits in
+      // the middle of the blade and the shaft meets the heel just inside it
       let hx = v.dir.x;
       let hz = v.dir.z;
       const hl = Math.hypot(hx, hz) || 1;
@@ -551,6 +547,15 @@ export function createSkaterModel(team, number, leftShot) {
       }
       bladeMesh.position.copy(v.B);
       bladeMesh.rotation.set(0, Math.atan2(px, pz), 0);
+      v.B.x -= px * 0.08;
+      v.B.z -= pz * 0.08;
+      v.B.y += 0.03;
+      v.dir.subVectors(v.B, v.T);
+      const L = v.dir.length();
+      v.dir.divideScalar(L);
+      shaft.position.copy(v.T);
+      shaft.scale.set(1, 1, L);
+      shaft.quaternion.setFromUnitVectors(_fwd, v.dir);
 
       // arms reach the grips
       for (const A of arms) {

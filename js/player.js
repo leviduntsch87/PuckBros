@@ -308,7 +308,7 @@ export class Skater {
   // start the forward sweep; the puck leaves the blade at the end of it
   release(power, aim) {
     if (this.sweep) return;
-    this.sweep = { t: 0.1, dur: 0.1, power, aim };
+    this.sweep = { t: 0.08, dur: 0.08, power, aim };
   }
 
   // ---------------------------------------------------------- actions
@@ -374,7 +374,7 @@ export class Skater {
   // AI helper: wind up then release after a delay
   queueShot(power, aim) {
     if (this.queuedShot) return;
-    this.queuedShot = { power, aim, t: 0.12 + power * 0.35 };
+    this.queuedShot = { power, aim, t: 0.04 + power * 0.32 };
   }
 
   shoot(power, aim) {

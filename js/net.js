@@ -5,11 +5,33 @@
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ID_PREFIX = 'puckbros-party-';
 
+// Set when the game is served by lan-server.js: parties then use that computer
+// as the matchmaking server, so everyone on the same network can play without
+// the internet.
+export let lanInfo = null;
+export async function detectLan() {
+  if (location.protocol !== 'http:' || /github\.io$/.test(location.hostname)) return null;
+  try {
+    const r = await fetch('lan-info.json', { cache: 'no-store' });
+    if (!r.ok) return null;
+    const j = await r.json();
+    if (j && j.lan) lanInfo = j;
+  } catch {
+    lanInfo = null;
+  }
+  return lanInfo;
+}
+
 function peerOptions() {
   // ?peerhost=localhost&peerport=9000 lets you point at your own PeerJS server
   const q = new URLSearchParams(location.search);
   const host = q.get('peerhost');
   const debug = Number(q.get('peerdebug') || 0);
+  if (!host && lanInfo) {
+    // local network: signalling through lan-server.js. The default STUN servers
+    // stay on (harmless without internet) to help routers that hide local addresses.
+    return { host: location.hostname, port: Number(location.port || 80), path: lanInfo.path || '/peerjs/', secure: false, debug };
+  }
   if (!host) return { debug };
   const opts = { host, port: Number(q.get('peerport') || 9000), path: q.get('peerpath') || '/', secure: q.get('peersecure') === '1', debug };
   // ?peerlan=1: no STUN/TURN (same-machine / LAN testing)

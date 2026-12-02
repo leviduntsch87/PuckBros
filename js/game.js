@@ -897,6 +897,7 @@ export class Game {
     for (const g of this.goalies) g.step(h);
 
     // puck
+    if (!puck.holder) puck.heldBy = null;
     if (this.state === 'faceoff' || this.state === 'so_ready') {
       // held over the dot by the linesman
     } else if (puck.holder) {
@@ -909,8 +910,14 @@ export class Game {
         x += c.nx * c.pen;
         z += c.nz * c.pen;
       }
-      // the puck glides onto the blade instead of snapping to it
-      const follow = 1 - Math.exp(-h * 28);
+      // the puck glides onto the blade for a moment after a pickup, then stays
+      // locked to it so stick and puck always move together
+      if (puck.heldBy !== sk) {
+        puck.heldBy = sk;
+        puck.holdT = 0;
+      }
+      puck.holdT += h;
+      const follow = puck.holdT < 0.12 ? 1 - Math.exp(-h * 28) : 1;
       // carry it with the skater, then ease the remaining gap to the blade
       const cx = puck.x + sk.vx * h;
       const cz = puck.z + sk.vz * h;

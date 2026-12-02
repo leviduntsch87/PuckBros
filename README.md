@@ -30,6 +30,20 @@ Then open http://localhost:8000. It also works as-is on GitHub Pages.
 
 How it works: the host's browser runs the game and streams it to everyone else, peer-to-peer over WebRTC (PeerJS). There's no game server, so it works from GitHub Pages. The public game list is kept by one of the players' browsers, and another browser takes over automatically if that player leaves. If the host leaves, the party ends. If a guest leaves, a bot takes over their player. Some strict school or office networks block peer-to-peer connections. If joining keeps failing, try a different network.
 
+## Local network party (same Wi-Fi, no internet needed)
+One computer runs a tiny party server, and everyone on the same Wi-Fi plays through it with a party code.
+
+1. Install [Node.js](https://nodejs.org) on that computer (the free "LTS" version).
+2. Download this game: on GitHub click **Code → Download ZIP**, then unzip it.
+3. Start the server:
+   - **Windows:** double-click `start-lan-party.bat`.
+   - **Mac:** right-click `start-lan-party.command` → **Open**.
+   - **Any computer:** in a terminal inside the game folder, run `node lan-server.js`.
+4. The window shows an address like `http://192.168.1.20:8123/`. Everyone on the same Wi-Fi opens that address in their browser. Phones and tablets can open it too, but you need a keyboard or gamepad to play.
+5. Click **Online Party**: one person hosts and everyone else joins with the 5-letter code, exactly like online. **Find public games** lists the public parties on your network.
+
+Keep the server window open while you play. If your computer asks whether to allow Node.js on the network, click **Allow**. Some school or guest Wi-Fi networks stop devices from seeing each other, and then local play can't connect.
+
 ## Rules
 - Three periods, and the teams switch ends each period. A tie goes to sudden-death **overtime**, then a **shootout**.
 - **Face-offs** happen at center ice and at the nearest dot after a stoppage. Time the draw (press Space or F as the puck drops) to win it more often.

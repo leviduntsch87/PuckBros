@@ -4,7 +4,7 @@ import { buildRink, roundedRectPoints } from './rink.js';
 import { Game } from './game.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
-import { Party, Directory } from './net.js';
+import { Party, Directory, detectLan, lanInfo } from './net.js';
 
 // ------------------------------------------------------------------ renderer & scene
 const canvas = document.getElementById('view');
@@ -668,8 +668,27 @@ $('pCodeIn').addEventListener('keydown', (e) => {
   if (e.code === 'Enter') $('pJoinBtn').click();
 });
 $('pLeaveBtn').onclick = leaveParty;
+// address friends on the same network should open (lan-server.js)
+function lanUrl() {
+  if (!lanInfo) return null;
+  const local = /^(localhost|127\.|\[?::1)/.test(location.hostname);
+  return local && lanInfo.urls && lanInfo.urls.length ? lanInfo.urls[0] : location.origin + '/';
+}
+detectLan().then((info) => {
+  if (!info) {
+    $('pLanNote').innerHTML = '🏠 Same Wi-Fi with no internet? Run the free <a href="https://github.com/leviduntsch87/PuckBros#local-network-party-same-wi-fi-no-internet-needed" target="_blank" rel="noopener">local party server</a> on one computer.';
+    $('pLanNote').classList.add('lan-off');
+    $('pLanNote').classList.remove('hidden');
+    return;
+  }
+  const html = `🏠 <b>Local network mode.</b> Friends on the same Wi-Fi open <b>${lanUrl()}</b> and join with your code — no internet needed.`;
+  for (const id of ['pLanNote', 'pLanLobby']) {
+    $(id).innerHTML = html;
+    $(id).classList.remove('hidden');
+  }
+});
 $('pCopyBtn').onclick = async () => {
-  const u = new URL(location.href);
+  const u = new URL(lanUrl() || location.href);
   u.searchParams.set('party', party.code);
   try {
     await navigator.clipboard.writeText(u.toString());
