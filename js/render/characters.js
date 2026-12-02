@@ -11,8 +11,14 @@ import { instantiate, loadPlayerModels, playerModelsReady } from './players.js';
 //
 // Local frame of every character: +Z forward, +X the character's left, Y up.
 
-export const SKATER_SCALE = 0.84; // drawn a little under life size so the nets read big
-export const GOALIE_SCALE = 0.9;
+export const SKATER_SCALE = 0.92; // drawn a little under life size so the nets read big
+export const GOALIE_SCALE = 0.95;
+
+// Where the glove's fist closes, from the wrist (see GS and GRIP in build_players.py):
+// along the hand and toward the palm. The stick shaft runs through this point.
+const GLOVE_GS = 1.15;
+const GRIP_ALONG = 0.08 * GLOVE_GS;
+const GRIP_PALM = 0.026 * GLOVE_GS;
 export const loadCharacters = loadPlayerModels;
 export const charactersReady = playerModelsReady;
 
@@ -62,6 +68,9 @@ function makeBody(kind, team, opts) {
     r.dir = rig.rest['hand_' + n].msp.clone().sub(rig.rest['forearm_' + n].msp).normalize();
     r.grip = Z.clone().addScaledVector(r.dir, -r.dir.z).normalize();
     r.palm = new THREE.Vector3().crossVectors(r.dir, r.grip).multiplyScalar(n === 'L' ? 1 : -1);
+    // fist centre in the hand bone's own frame
+    const gcRest = r.msp.clone().addScaledVector(r.dir, GRIP_ALONG).addScaledVector(r.palm, GRIP_PALM);
+    r.gripLocal = gcRest.sub(r.msp).applyQuaternion(r.msq.clone().invert());
   }
   // The stick is drawn from its own frame (heel at the origin, blade along +x, forehand
   // +z). Keep it under the armature so gameplay can place it directly; clips move the
@@ -137,6 +146,9 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
   const e1 = new THREE.Vector3();
   const e2 = new THREE.Vector3();
   const grip = new THREE.Vector3();
+  const gripPt = new THREE.Vector3();
+  const gcv = new THREE.Vector3();
+  const restPoleArm = new THREE.Vector3(0, 0, -1);
   const pole = new THREE.Vector3();
   const foot = new THREE.Vector3();
   const fdir = new THREE.Vector3();
@@ -194,12 +206,36 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
     rig.rotate('foot_' + n, qa);
   }
 
-  // The fist closes round the shaft ~8 cm past the wrist: move a grip point to the wrist.
+  // The fist closes round the shaft ~9 cm past the wrist: move a grip point to the wrist.
   function wristFor(n, g, shaftDown) {
     fdir.subVectors(g, rig.pos('upperarm_' + n));
     fdir.addScaledVector(shaftDown, -fdir.dot(shaftDown)).normalize();
-    g.addScaledVector(fdir, -0.075);
+    g.addScaledVector(fdir, -GRIP_ALONG);
   }
+
+  // Current fist centre of a hand (model space).
+  function fistCentre(n, out) {
+    const m = rig.ms['hand_' + n];
+    return out.copy(rig.rest['hand_' + n].gripLocal).applyQuaternion(m.q).add(m.p);
+  }
+
+  // Close a fist round the shaft at D. The hand's turn comes from the shaft and the
+  // shoulder (not the forearm), so the wrist that puts the glove's grip channel on D
+  // follows in one step; the arm then reaches it with two-bone IK.
+  // Leaves the wrist target in `wrist`.
+  function gripOn(n, D, shaftDown, poleHint, wrist) {
+    const hn = 'hand_' + n;
+    fdir.subVectors(D, rig.pos('upperarm_' + n));
+    fdir.addScaledVector(shaftDown, -fdir.dot(shaftDown));
+    if (fdir.lengthSq() < 1e-6) fdir.set(0, -1, 0);
+    fdir.normalize();
+    rig.aim(hn, fdir, shaftDown, rig.rest[hn].grip);
+    gcv.copy(rig.rest[hn].gripLocal).applyQuaternion(rig.ms[hn].q);
+    wrist.copy(D).sub(gcv);
+    rig.twoBone('upperarm_' + n, 'forearm_' + n, wrist, poleHint, restPoleArm);
+    rig.aim(hn, fdir, shaftDown, rig.rest[hn].grip); // again, now the forearm has moved
+  }
+
 
   // Hand grip: fist round the shaft, thumb toward the blade.
   function gripHand(n, shaftDown) {
@@ -355,27 +391,35 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       // smooth the face so the blade never snaps between frames
       st.nf.lerp(nf, 1 - Math.exp(-dt * 30)).normalize();
 
-      // ---- arms
+      // ---- arms: both fists closed round the shaft
       const shaftDown = v2.copy(u).negate();
-      grip.copy(knob).addScaledVector(u, -0.06);
-      wristFor(top, grip, shaftDown);
+      gripPt.copy(knob).addScaledVector(u, -0.065);
       pole.set(sTop * 1, -0.35, -0.45);
-      rig.twoBone('upperarm_' + top, 'forearm_' + top, grip, pole, v1.set(0, 0, -1));
-      gripHand(top, shaftDown);
+      gripOn(top, gripPt, shaftDown, pole, grip);
       // bottom hand slides down the shaft; at speed without the puck it lets go and swings
       st.oneHand = damp(st.oneHand, !hasPuck && amt > 0.7 && w < 0.05 && fol < 0.05 && !back && !stop ? 1 : 0, 4, dt);
-      const slide = 0.42 + 0.08 * w + 0.06 * fol;
-      grip.copy(knob).addScaledVector(u, -slide);
-      wristFor(bot, grip, shaftDown);
+      let slide = 0.42 + 0.08 * w + 0.06 * fol;
+      {
+        // slide up the shaft if the fist can't reach that far down it
+        const sh = rig.pos('upperarm_' + bot);
+        const r = (rig.rest['upperarm_' + bot].len + rig.rest['forearm_' + bot].len) * 0.98 + GRIP_ALONG * 0.7;
+        tmp.subVectors(knob, sh);
+        const c = u.dot(tmp);
+        const disc = c * c - (tmp.lengthSq() - r * r);
+        slide = disc > 0 ? clamp(slide, Math.max(0.18, c - Math.sqrt(disc)), c + Math.sqrt(disc)) : Math.max(0.18, c);
+      }
+      gripPt.copy(knob).addScaledVector(u, -slide);
+      pole.set(sBot * 0.8, -0.6, -0.35);
+      if (st.oneHand < 0.99) gripOn(bot, gripPt, shaftDown, pole, grip);
+      else grip.copy(gripPt);
       if (st.oneHand > 0.01) {
         const sh = rig.pos('upperarm_' + bot);
         const swing = Math.sin(ph) * (bot === 'L' ? 1 : -1);
         v1.set(sh.x + sBot * (0.1 + 0.08 * swing), sh.y - 0.48 + 0.05 * Math.abs(swing), sh.z + 0.12 + 0.22 * swing);
         grip.lerp(v1, st.oneHand);
+        rig.twoBone('upperarm_' + bot, 'forearm_' + bot, grip, pole, restPoleArm);
+        if (st.oneHand < 0.6) gripHand(bot, shaftDown);
       }
-      pole.set(sBot * 0.8, -0.6, -0.35);
-      rig.twoBone('upperarm_' + bot, 'forearm_' + bot, grip, pole, v1.set(0, 0, -1));
-      if (st.oneHand < 0.6) gripHand(bot, shaftDown);
 
       // ---- authored clips: celebration and falling down
       const clipW = Math.max(st.celebT, st.downT);

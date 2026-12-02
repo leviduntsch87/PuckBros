@@ -8,10 +8,15 @@ import { STICKS } from '../core/gear.js';
 //
 // Kit meshes carry a colour *slot* per face in their UVs (u = slot + 0.5); the slot
 // list must match SLOTS in tools/blender/build_players.py. A team palette turns slots
-// into vertex colours, so one model works for every team.
+// into vertex colours, so one model works for every team. The UV's v carries the
+// surface kind (KIND below), which picks the fabric / leather / carbon detail the
+// material shader adds on top.
 
-export const SLOT = { P: 0, S: 1, T: 2, BLACK: 3, WHITE: 4, PALM: 5, GREY: 6, DARK: 7, SHAFT: 8, ACCENT: 9, BLADE: 10, TAPE: 11, KNOB: 12, EYEW: 13, IRIS: 14, PAD: 15, CAGE: 16 };
-const NSLOT = 17;
+export const SLOT = { P: 0, S: 1, T: 2, BLACK: 3, WHITE: 4, PALM: 5, GREY: 6, DARK: 7, SHAFT: 8, ACCENT: 9, BLADE: 10, TAPE: 11, KNOB: 12, EYEW: 13, IRIS: 14, PAD: 15, CAGE: 16, GLOVEPALM: 17 };
+const NSLOT = 18;
+// Surface kinds (KIND in build_players.py). glTF stores v flipped: v = 0.5 - kind.
+export const KIND = { JERSEY: 0, BREEZER: 1, SOCK: 2, GLOVE: 3, BOOT: 4, HARD: 5, PAD: 6, STICK: 7, PLAIN: 8 };
+const NKIND = 9;
 
 const SKIN = [0xe0a878, 0xd09060, 0xb87a4c, 0x8a5636, 0xe8b590, 0xc98d64];
 const HAIR = [0x2b1d14, 0x4a3121, 0x7a5230, 0xb08850, 0x161616, 0x5b3a1e];
@@ -53,6 +58,7 @@ function paletteFor(team, extra = {}) {
   pal[SLOT.IRIS] = 0x3b2a1e;
   pal[SLOT.PAD] = 0xf6f6f4;
   pal[SLOT.CAGE] = 0xd5d9de;
+  pal[SLOT.GLOVEPALM] = 0x2e2c2a;
   const st = extra.stick || STICKS[0];
   pal[SLOT.SHAFT] = st.shaft;
   pal[SLOT.ACCENT] = st.accent;
@@ -82,12 +88,204 @@ function paintedGeometry(geo, pal, key) {
   g = new THREE.BufferGeometry();
   for (const name of Object.keys(geo.attributes)) if (name !== 'uv') g.setAttribute(name, geo.attributes[name]);
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('kind', kindAttribute(geo));
   g.setIndex(geo.index);
   for (const gr of geo.groups) g.addGroup(gr.start, gr.count, gr.materialIndex);
   g.boundingBox = geo.boundingBox;
   g.boundingSphere = geo.boundingSphere;
   geoCache.set(k, g);
   return g;
+}
+
+// Per-vertex surface kind, shared by every team's copy of a geometry.
+const kindCache = new Map();
+function kindAttribute(geo) {
+  let a = kindCache.get(geo.uuid);
+  if (a) return a;
+  const uv = geo.attributes.uv;
+  const n = geo.attributes.position.count;
+  const k = new Float32Array(n).fill(KIND.PLAIN);
+  if (uv) for (let i = 0; i < n; i++) k[i] = Math.min(NKIND - 1, Math.max(0, Math.round(0.5 - uv.getY(i))));
+  a = new THREE.BufferAttribute(k, 1);
+  kindCache.set(geo.uuid, a);
+  return a;
+}
+
+// ------------------------------------------------------------------ surface detail
+//
+// One tiling 256x256 height texture, a pattern per channel:
+//   R  athletic mesh (the dimpled jersey fabric)
+//   G  twill weave (breezer shell nylon, carbon on the stick)
+//   B  pebble grain (glove and skate leather, pads, textured plastic)
+//   A  knit ribs (socks)
+// The material shader samples it triplanar on the bind-pose surface (so the pattern
+// moves with the body) and turns it into bump and cavity shading, plus broad fabric
+// folds from 3D noise so the kit still reads as cloth at broadcast distance.
+
+let detailTex = null;
+function detailTexture() {
+  if (detailTex) return detailTex;
+  const N = 256;
+  const d = new Uint8Array(N * N * 4);
+  // seeded random so the texture is the same on every machine
+  let seed = 1234567;
+  const rnd = () => ((seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296);
+  // pebble grain: tileable Worley noise on a 16x16 cell grid
+  const C = 16;
+  const pts = [];
+  for (let i = 0; i < C * C; i++) pts.push([rnd(), rnd(), 0.7 + 0.3 * rnd()]);
+  const sm = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const o = (y * N + x) * 4;
+      // R: offset rows of small holes in a knitted mesh
+      const hc = 16;
+      const fy = (y / N) * hc;
+      const row = Math.floor(fy);
+      const fx = (x / N) * hc + (row % 2) * 0.5;
+      const dx = fx - Math.floor(fx) - 0.5;
+      const dy = fy - row - 0.5;
+      const r = Math.hypot(dx * 1.15, dy);
+      const knit = 0.5 + 0.5 * Math.sin(((x + 0.5) / N) * Math.PI * 2 * 64);
+      d[o] = 255 * (sm(0.2, 0.34, r) * (0.88 + 0.12 * knit));
+      // G: 2/2 twill, diagonal ribs broken into over/under floats
+      const tw = (x + y) % 8;
+      const float_ = (Math.floor(x / 4) + Math.floor(y / 4)) % 2;
+      d[o + 1] = 255 * (0.35 + 0.65 * Math.sin((tw / 8) * Math.PI) * (float_ ? 1 : 0.8));
+      // B: pebble grain
+      const cx = (x / N) * C;
+      const cy = (y / N) * C;
+      const ix = Math.floor(cx);
+      const iy = Math.floor(cy);
+      let f1 = 9;
+      let f2 = 9;
+      for (let j = -1; j <= 1; j++) {
+        for (let i = -1; i <= 1; i++) {
+          const gx = (ix + i + C) % C;
+          const gy = (iy + j + C) % C;
+          const pt = pts[gy * C + gx];
+          const dd = Math.hypot(ix + i + pt[0] - cx, iy + j + pt[1] - cy);
+          if (dd < f1) {
+            f2 = f1;
+            f1 = dd;
+          } else if (dd < f2) f2 = dd;
+        }
+      }
+      d[o + 2] = 255 * Math.min(1, sm(0.0, 0.22, f2 - f1) * 0.85 + 0.15 * (1 - f1));
+      // A: knit ribs (vary across x, run along y) with stitch bumps down each rib
+      const rib = Math.abs(Math.sin(((x + 0.5) / N) * Math.PI * 32));
+      const stitch = 0.85 + 0.15 * Math.abs(Math.sin(((y + 0.5) / N) * Math.PI * 64));
+      d[o + 3] = 255 * Math.pow(rib, 0.7) * stitch;
+    }
+  }
+  const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  detailTex = t;
+  return t;
+}
+
+// Per kind: channel mask, and [tile size (m), bump height (m), cavity shade, fold].
+const KIND_CHAN = [
+  [1, 0, 0, 0], // jersey: mesh
+  [0, 1, 0, 0], // breezer: twill
+  [0, 0, 0, 1], // sock: ribs
+  [0, 0, 1, 0], // glove: grain
+  [0, 0, 1, 0], // boot: grain
+  [0, 0, 1, 0], // hard plastic: fine matte grain
+  [0, 0, 1, 0], // goalie pads: grain
+  [0, 1, 0, 0], // stick: carbon weave
+  [0, 0, 0, 0], // plain
+].map((v) => new THREE.Vector4(...v));
+const KIND_PARAM = [
+  [0.055, 0.0007, 0.16, 1.0],
+  [0.03, 0.00035, 0.08, 0.75],
+  [0.07, 0.0008, 0.14, 0.55],
+  [0.05, 0.0005, 0.1, 0.35],
+  [0.04, 0.0003, 0.07, 0.0],
+  [0.1, 0.00008, 0.02, 0.0],
+  [0.08, 0.0004, 0.06, 0.3],
+  [0.022, 0.00012, 0.1, 0.0],
+  [1, 0, 0, 0],
+].map((v) => new THREE.Vector4(...v));
+
+const DETAIL_VERT_PARS = /* glsl */ `
+attribute float kind;
+varying vec3 vBindPos;
+varying vec3 vBindNrm;
+varying float vKind;
+`;
+const DETAIL_FRAG_PARS = /* glsl */ `
+uniform sampler2D uDetail;
+uniform vec4 uKindChan[${NKIND}];
+uniform vec4 uKindParam[${NKIND}];
+varying vec3 vBindPos;
+varying vec3 vBindNrm;
+varying float vKind;
+float dHash(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float dNoise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(dHash(i), dHash(i + vec3(1, 0, 0)), f.x), mix(dHash(i + vec3(0, 1, 0)), dHash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(dHash(i + vec3(0, 0, 1)), dHash(i + vec3(1, 0, 1)), f.x), mix(dHash(i + vec3(0, 1, 1)), dHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+vec3 detailPerturb(vec3 surfPos, vec3 surfNorm, vec2 dHdxy, float faceDir) {
+  vec3 sx = dFdx(surfPos);
+  vec3 sy = dFdy(surfPos);
+  vec3 r1 = cross(sy, surfNorm);
+  vec3 r2 = cross(surfNorm, sx);
+  float det = dot(sx, r1) * faceDir;
+  vec3 grad = sign(det) * (dHdxy.x * r1 + dHdxy.y * r2);
+  return normalize(abs(det) * surfNorm - grad);
+}
+`;
+const DETAIL_COLOR = /* glsl */ `
+  int dk = int(clamp(floor(vKind + 0.5), 0.0, ${NKIND - 1}.0));
+  vec4 dChan = uKindChan[dk];
+  vec4 dPar = uKindParam[dk];
+  vec3 dW = pow(abs(normalize(vBindNrm)), vec3(4.0));
+  dW /= (dW.x + dW.y + dW.z + 1e-5);
+  vec3 dP = vBindPos / dPar.x;
+  vec4 dT = texture2D(uDetail, dP.zy) * dW.x + texture2D(uDetail, dP.xz) * dW.y + texture2D(uDetail, dP.xy) * dW.z;
+  float dh = dot(dT, dChan);
+  float dUse = dot(dChan, vec4(1.0));
+  // broad folds and wear: two octaves of noise on a ~12 cm scale
+  float dFold = (dNoise(vBindPos * 8.0) * 0.65 + dNoise(vBindPos * 21.0 + 3.7) * 0.35 - 0.5) * dPar.w;
+  diffuseColor.rgb *= (1.0 - dPar.z * (1.0 - dh) * dUse) * (1.0 + dFold * 0.22);
+  float dHeight = dh * dPar.y * dUse + dFold * 0.004;
+`;
+const DETAIL_NORMAL = /* glsl */ `
+  normal = detailPerturb(-vViewPosition, normal, vec2(dFdx(dHeight), dFdy(dHeight)), faceDirection);
+`;
+
+// Add the surface detail to a vertex-coloured kit material.
+function withDetail(mat, key) {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uDetail = { value: detailTexture() };
+    shader.uniforms.uKindChan = { value: KIND_CHAN };
+    shader.uniforms.uKindParam = { value: KIND_PARAM };
+    shader.vertexShader = DETAIL_VERT_PARS + shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n  vBindPos = position;\n  vBindNrm = normal;\n  vKind = kind;'
+    );
+    shader.fragmentShader = DETAIL_FRAG_PARS + shader.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + DETAIL_COLOR)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + DETAIL_NORMAL);
+  };
+  mat.customProgramCacheKey = () => 'kit-detail-' + key;
+  return mat;
 }
 
 const hex = (n) => '#' + n.toString(16).padStart(6, '0');
@@ -182,14 +380,14 @@ export function instantiate(kind, team, opts = {}) {
   skinPal[SLOT.GREY] = lips;
 
   const mats = {
-    Cloth: cachedMat('cloth', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 })),
-    Gloss: cachedMat('gloss', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.05 })),
+    Cloth: cachedMat('cloth', () => withDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 }), 'cloth')),
+    Gloss: cachedMat('gloss', () => withDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.05 }), 'gloss')),
     Skin: cachedMat('skin', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 })),
     Eye: cachedMat('eye', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.18 })),
     Hair: cachedMat('hair' + hair, () => new THREE.MeshStandardMaterial({ color: hair, roughness: 0.92 })),
     Steel: cachedMat('steel', () => new THREE.MeshStandardMaterial({ color: 0xc9d0d8, roughness: 0.25, metalness: 0.55 })),
     Visor: cachedMat('visor', () => new THREE.MeshStandardMaterial({ color: 0xeef6ff, roughness: 0.05, metalness: 0.0, transparent: true, opacity: 0.12, depthWrite: false })),
-    Stick: cachedMat('stick', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 })),
+    Stick: cachedMat('stick', () => withDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), 'stick')),
     Crest: cachedMat('crest' + teamKey, () => new THREE.MeshStandardMaterial({ map: crestTexture(team), transparent: true, alphaTest: 0.3, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 })),
     Number: cachedMat(`num${opts.number}|${teamKey}`, () => {
       const dark = luminance(team.primary) > 0.5;

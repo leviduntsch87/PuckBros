@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.normpath(os.path.join(HERE, '..', '..', 'assets', 'models'))
 
 SLOTS = dict(P=0, S=1, T=2, BLACK=3, WHITE=4, PALM=5, GREY=6, DARK=7,
-             SHAFT=8, ACCENT=9, BLADE=10, TAPE=11, KNOB=12, EYEW=13, IRIS=14, PAD=15, CAGE=16)
+             SHAFT=8, ACCENT=9, BLADE=10, TAPE=11, KNOB=12, EYEW=13, IRIS=14, PAD=15, CAGE=16, GLOVEPALM=17)
 
 
 def V(x, y, z):
@@ -261,14 +261,19 @@ def cut(ob, co, no, region=lambda c: True):
     bm.free()
 
 
-def paint(ob, fn):
-    """Give every face a colour slot: fn(center_game, normal_game) -> slot (int)."""
+# Surface kinds pick the detail texture in the game shader (js/render/players.js).
+KIND = dict(jersey=0, breezer=1, sock=2, glove=3, boot=4, hard=5, pad=6, stick=7, plain=8)
+
+
+def paint(ob, fn, kind=8):
+    """Give every face a colour slot: fn(center_game, normal_game) -> slot (int).
+    The slot goes in u, the surface kind in v (glTF stores v flipped: v' = 0.5 - kind)."""
     me = ob.data
     uv = me.uv_layers.get('slots') or me.uv_layers.new(name='slots')
     for p in me.polygons:
         s = fn(Gm(p.center), Gm(p.normal))
         for li in p.loop_indices:
-            uv.data[li].uv = (s + 0.5, 0.5)
+            uv.data[li].uv = (s + 0.5, kind + 0.5)
 
 
 def set_mat(ob, mat):
@@ -548,6 +553,9 @@ def jersey(S, goalie=False):
                 co, no = el + (wr - el).normalized() * (d - L1), (wr - el).normalized()
             cut(ob, co, no, lambda c, s=s: is_sleeve(c, S)[0] and is_sleeve(c, S)[1] == s)
 
+    # the yoke runs onto the top of the sleeve: a straight edge there too
+    for y in (1.41, 1.43):
+        cut(ob, V(0, y, 0), V(0, 1, 0), lambda c: c.y > 1.3 and is_sleeve(c, S)[0] and is_sleeve(c, S)[2] < 0.55)
     upper = lambda c: c.y > 1.3 and not is_sleeve(c, S)[0]
     for y in (1.41, 1.43, 1.565, 1.585):
         cut(ob, V(0, y, 0), V(0, 1, 0), upper)
@@ -559,10 +567,9 @@ def jersey(S, goalie=False):
     def fn(c, nrm):
         sl, s, t = is_sleeve(c, S)
         if sl:
-            if t < 0.28 or (c.y >= 1.43 and t < 0.45):
-                return SLOTS['S']
-            if t < 0.3:
-                return SLOTS['T']
+            # upper sleeve continues the torso: yoke on top, trim line, body colour under the arm
+            if t < 0.45:
+                return SLOTS['S'] if c.y >= 1.43 else SLOTS['T'] if c.y >= 1.41 else SLOTS['P']
             if 0.45 <= t < 0.48 or 0.5 <= t < 0.53:
                 return SLOTS['T']
             if 0.48 <= t < 0.5:
@@ -588,13 +595,13 @@ def jersey(S, goalie=False):
         if hem[1] <= c.y < hem[2]:
             return SLOTS['S']
         return SLOTS['P']
-    paint(ob, fn)
+    paint(ob, fn, KIND['jersey'])
     return ob
 
 
 def breezers(S, goalie=False):
     g = Geo()
-    W = 1.12 if goalie else 1.0
+    W = 1.12 if goalie else 0.93
     g.loft_y([(0.9, 0.17 * W, 0.13 * W, 0.0), (0.93, 0.215 * W, 0.16 * W, 0.0), (0.98, 0.222 * W, 0.163 * W, 0.004),
               (1.04, 0.2 * W, 0.148 * W, 0.0), (1.12, 0.185 * W, 0.138 * W, 0.0)], n=32, e=2.6)
     for s in (1, -1):
@@ -616,7 +623,7 @@ def breezers(S, goalie=False):
         if abs(c.x) > 0.16 and abs(c.z) < 0.03 and nrm.x * c.x > 0.3:
             return SLOTS['T']
         return SLOTS['S']
-    paint(ob, fn)
+    paint(ob, fn, KIND['breezer'])
     return ob
 
 
@@ -645,7 +652,7 @@ def socks(S, goalie=False):
         if c.y >= bands[5]:
             return SLOTS['S']
         return SLOTS['P']
-    paint(ob, fn)
+    paint(ob, fn, KIND['sock'])
     return ob
 
 
@@ -682,7 +689,7 @@ def skates(S, goalie=False):
             if c.z < -0.06 and c.y > 0.1 and c.y < 0.2 and abs(nrm.x) > 0.5:
                 return SLOTS['GREY']
             return SLOTS['BLACK']
-        paint(ob, fn)
+        paint(ob, fn, KIND['boot'])
         boots.append(ob)
         # holder
         h = Geo()
@@ -690,7 +697,7 @@ def skates(S, goalie=False):
                   (0.04, 0.012, 0.03, 0.06), (0.09, 0.015, 0.03, 0.09), (0.15, 0.016, 0.03, 0.09), (0.172, 0.008, 0.05, 0.08)],
                  n=16, e=3.2, x0=x0)
         ho = obj('holder' + n, h)
-        paint(ho, lambda c, nrm: SLOTS['WHITE'])
+        paint(ho, lambda c, nrm: SLOTS['WHITE'], KIND['hard'])
         holders.append(ho)
         st = Geo()
         secs = []
@@ -714,48 +721,57 @@ def glove_frame(S, n):
     return wr, a, g, p
 
 
+GS = 1.15  # glove size relative to the first pass
+GRIP = (0.08, 0.026)  # grip centre from the wrist: along the hand, toward the palm (x GS)
+
+
 def gloves(S):
     obs = []
     for n in ('L', 'R'):
         wr, a, g, p = glove_frame(S, n)
         G_ = Geo()
+        k = GS
         # gauntlet cuff up the forearm
-        G_.tube([(wr - a * 0.12, 0.084, 0.09), (wr - a * 0.06, 0.079, 0.084), (wr - a * 0.0, 0.07, 0.074), (wr + a * 0.02, 0.064, 0.068)],
-                side=g, n=22, caps=(True, False))
-        # padded hand
-        G_.ellipsoid(wr + a * 0.055 - p * 0.004, (0.056, 0.064, 0.048), axes=(g, a, -p))
-        G_.ellipsoid(wr + a * 0.045 - p * 0.03, (0.05, 0.05, 0.026), axes=(g, a, -p))
-        # curled fingers wrapped round the grip axis
-        gc = wr + a * 0.08 + p * 0.028
-        for k, off in enumerate((-0.033, -0.011, 0.011)):
+        G_.tube([(wr - a * 0.12 * k, 0.084 * k, 0.09 * k), (wr - a * 0.06 * k, 0.079 * k, 0.084 * k), (wr, 0.07 * k, 0.074 * k),
+                 (wr + a * 0.02 * k, 0.064 * k, 0.068 * k)], side=g, n=22, caps=(True, False))
+        # padded back of the hand, sitting behind the grip so the fist stays open round the shaft
+        gc = wr + (a * GRIP[0] + p * GRIP[1]) * k
+        G_.ellipsoid(wr + (a * 0.04 - p * 0.012) * k, (0.056 * k, 0.05 * k, 0.04 * k), axes=(g, a, -p))
+        G_.ellipsoid(gc - p * 0.036 * k + a * 0.004 * k, (0.052 * k, 0.04 * k, 0.03 * k), axes=(g, a, -p))
+        # padded finger rolls closed round the grip axis (g): the shaft runs through gc
+        R = 0.03 * k
+        for off in (-0.034, -0.0115, 0.0115):
             pts = []
-            for q in range(7):
-                ang = -pi * 0.15 + pi * 1.15 * q / 6
+            for q in range(8):
+                ang = -pi * 0.55 + pi * 1.5 * q / 7
                 d = -p * cos(ang) + a * sin(ang)
-                pts.append((gc + g * off + d * 0.042, 0.017, 0.018))
+                pts.append((gc + g * off * k + d * R, 0.0165 * k, 0.0175 * k))
             G_.tube(pts, side=g, n=12)
-        # thumb
-        G_.tube([(wr + a * 0.02 + g * 0.04 + p * 0.01, 0.02, 0.02), (wr + a * 0.06 + g * 0.05 + p * 0.035, 0.018, 0.018),
-                 (wr + a * 0.09 + g * 0.04 + p * 0.05, 0.016, 0.016)], side=a, n=12)
+        # thumb wraps the other way and closes over the fingers
+        G_.tube([(wr + (a * 0.02 + g * 0.038 + p * 0.0) * k, 0.02 * k, 0.02 * k),
+                 (wr + (a * 0.06 + g * 0.044 + p * 0.03) * k, 0.018 * k, 0.018 * k),
+                 (gc + (g * 0.036 + p * 0.03 + a * 0.012) * k, 0.016 * k, 0.016 * k)], side=a, n=12)
         ob = obj('glove' + n, G_)
         remesh(ob, 0.0075, smooth=4, lam=0.5, dec=0.4)
-        cut(ob, wr - a * 0.095, a)
-        cut(ob, wr - a * 0.035, a)
+        cut(ob, wr - a * 0.095 * k, a)
+        cut(ob, wr - a * 0.035 * k, a)
 
-        def fn(c, nrm, wr=wr, a=a, p=p, g=g):
-            along = (c - wr).dot(a)
-            side = (c - wr).dot(p)
+        # black gloves: black shell, slightly lighter padded panels, dark leather palm
+        def fn(c, nrm, wr=wr, a=a, p=p, g=g, gc=gc):
+            along = (c - wr).dot(a) / k
+            side = (c - wr).dot(p) / k
             if along < -0.095:
-                return SLOTS['T']
+                return SLOTS['BLACK']
             if along < -0.035:
-                return SLOTS['S']
-            if nrm.dot(p) > 0.55 and along > -0.01 and side > 0.0 and along < 0.07:
-                return SLOTS['PALM']
+                return SLOTS['DARK']
+            # leather palm and the inside of the fist
+            if (nrm.dot(p) > 0.45 and side > -0.005 and along < 0.07) or ((c - gc).length < 0.03 * k and side > 0.0):
+                return SLOTS['GLOVEPALM']
             # padded back-hand panel
-            if side < -0.035 and along > -0.0 and along < 0.08 and abs((c - wr).dot(g)) < 0.035:
-                return SLOTS['T']
-            return SLOTS['P']
-        paint(ob, fn)
+            if side < -0.035 and along > 0.0 and along < 0.08 and abs((c - wr).dot(g)) < 0.035 * k:
+                return SLOTS['DARK']
+            return SLOTS['BLACK']
+        paint(ob, fn, KIND['glove'])
         obs.append(ob)
     return obs
 
@@ -885,7 +901,7 @@ def helmet():
     po = obj('helmetParts', parts)
     smooth_shade(po)
     hel = join([ob, po], 'helmet')
-    paint(hel, lambda c, nrm: SLOTS['S'])
+    paint(hel, lambda c, nrm: SLOTS['S'], KIND['hard'])
     # visor: a clear half shield following the helmet's front
     vg = Geo()
     rows = []
@@ -917,7 +933,7 @@ def helmet():
                  (V(s * 0.03, 1.606, 0.066), 0.004, 0.009), (V(0, 1.601, 0.072), 0.004, 0.009)], side=V(1, 0, 0), n=8)
     so = obj('strap', sg)
     smooth_shade(so)
-    paint(so, lambda c, nrm: SLOTS['DARK'])
+    paint(so, lambda c, nrm: SLOTS['DARK'], KIND['breezer'])
     return hel, vo, so
 
 
@@ -964,7 +980,7 @@ def goalie_mask():
         if q.y > 0.07 and abs(q.x) < 0.05:
             return SLOTS['S']
         return SLOTS['P']
-    paint(ob, fn)
+    paint(ob, fn, KIND['hard'])
     cage = Geo()
     zf = C.z + 0.13
     for y in (-0.06, -0.035, -0.01, 0.015, 0.04):
@@ -1007,7 +1023,7 @@ def goalie_pads(S):
             if c.z < 0.0:
                 return SLOTS['DARK']
             return SLOTS['PAD']
-        paint(ob, fn)
+        paint(ob, fn, KIND['pad'])
         obs.append(ob)
     return obs
 
@@ -1030,7 +1046,7 @@ def blocker_trapper(S):
         if (c - wr).dot(a) < 0.0:
             return SLOTS['S']
         return SLOTS['PAD'] if (c - wr).dot(g) > -0.12 else SLOTS['P']
-    paint(tr, fnt)
+    paint(tr, fnt, KIND['pad'])
     # blocker on the right hand: a board on the back of the hand
     wr, a, g, p = glove_frame(S, 'R')
     H = Geo()
@@ -1058,7 +1074,7 @@ def blocker_trapper(S):
         if q.dot(a) < 0.0:
             return SLOTS['S']
         return SLOTS['P']
-    paint(bl, fnb)
+    paint(bl, fnb, KIND['pad'])
     return tr, bl
 
 
@@ -1119,7 +1135,7 @@ def stick_geo(goalie=False):
         if 0.55 < along < 0.75:
             return SLOTS['ACCENT']
         return SLOTS['SHAFT']
-    paint(ob, fn)
+    paint(ob, fn, KIND['stick'])
     knob = u * knob_t
     return ob, knob
 

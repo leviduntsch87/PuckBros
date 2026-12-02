@@ -111,6 +111,10 @@ The skater and goalie are built in Blender by a Python script, `tools/blender/bu
 
 **Team colours.** Every face of the kit stores a colour slot (primary, secondary, trim, skate black, and so on) in its UVs. The game paints the slots with the colours of whichever team is playing, so one model works for every team (`js/render/players.js`). Skin tone, hair and eye colour vary from player to player.
 
+**Surface texture.** Each face also stores a surface kind (jersey mesh, breezer twill, knit socks, glove and skate leather, hard plastic, goalie pads, carbon stick). The kit materials turn it into fine bump detail and cavity shading from one generated tiling texture, plus broad fabric folds that still read from the broadcast camera.
+
+**Grip.** The gloves are modelled as closed fists. Each frame the hands are turned to the shaft and the arms reach so the fist's grip channel sits on the stick, not the wrist; the bottom hand slides up the shaft when it would run out of arm.
+
 **Animation.** Skating, stickhandling and shooting can't be canned clips: the blade has to be exactly where the physics puts it. `js/render/characters.js` poses the skeleton every frame with two-bone IK (`js/render/rig.js`):
 - A skating stride that pushes out on the inside edge and recovers under the hips, crossovers in turns, backward C-cuts, and a two-skate hockey stop.
 - Hip sway, a forward lean that grows with speed, and shoulders that counter-rotate.
