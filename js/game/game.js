@@ -1,7 +1,7 @@
-import { RINK, GOAL, DOTS, PUCK, G, TEAMS, FIRST_NAMES, LAST_NAMES, clamp, rand, angleTo, wrapAngle } from './constants.js';
+import { RINK, GOAL, DOTS, PUCK, G, TEAMS, FIRST_NAMES, LAST_NAMES, clamp, rand, angleTo, wrapAngle } from '../core/constants.js';
 import { Puck, boardContact } from './physics.js';
 import { Skater, Goalie, emptyInput } from './player.js';
-import { createSkaterModel, createGoalieModel, createPuckModel } from './character.js';
+import { createSkaterModel, createGoalieModel, createPuckModel } from '../render/characters.js';
 import { runTeamAI, shooterAI } from './ai.js';
 import { Replay } from './replay.js';
 import { createDrill, drillById } from './drills.js';

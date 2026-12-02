@@ -1,0 +1,88 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>PuckBros model viewer</title>
+<style>html,body{margin:0;height:100%;background:#9aa8b8;overflow:hidden}#ui{position:fixed;left:8px;top:8px;font:13px system-ui;background:#fffc;padding:6px 8px;border-radius:6px}</style></head>
+<body><div id="ui">
+<select id="team"></select>
+<select id="pose"><option>idle</option><option>skate</option><option>stickhandle</option><option>windup</option><option>follow</option><option>slap</option><option>back</option><option>stop</option><option>celebrate</option><option>down</option><option>butterfly</option></select>
+<label><input type="checkbox" id="spin" checked> spin</label> <label><input type="checkbox" id="lefty"> left shot</label>
+</div>
+<script type="module">
+// Developer viewer for the Blender-built players: open /tools/viewer.html from a local server.
+import * as THREE from '../vendor/three.module.js';
+import { TEAMS } from '../js/core/constants.js';
+import { loadCharacters, createSkaterModel, createGoalieModel } from '../js/render/characters.js';
+const q = new URLSearchParams(location.search);
+await loadCharacters('../assets/models/');
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.append(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa9b6c6);
+scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x445566, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.position.set(3, 6, 5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3 }); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xcfe3ff, 0.5); fill.position.set(-4, 3, -3); scene.add(fill);
+const ice = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.MeshStandardMaterial({ color: 0xe9eef4, roughness: 0.35 }));
+ice.rotation.x = -Math.PI / 2; ice.receiveShadow = true; scene.add(ice);
+const camera = new THREE.PerspectiveCamera(32, innerWidth / innerHeight, 0.05, 100);
+const sel = document.getElementById('team');
+TEAMS.forEach((t, i) => sel.add(new Option(t.name, i)));
+sel.value = q.get('team') || 5;
+document.getElementById('pose').value = q.get('pose') || 'idle';
+if (q.get('spin') === '0') document.getElementById('spin').checked = false;
+if (q.get('lefty') === '1') document.getElementById('lefty').checked = true;
+let model, goalie, puck;
+puck = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.066, 0.038, 24), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+scene.add(puck);
+function build() {
+  if (model) scene.remove(model.root); if (goalie) scene.remove(goalie.root);
+  const team = TEAMS[sel.value];
+  model = createSkaterModel(team, 53, document.getElementById('lefty').checked);
+  goalie = createGoalieModel(team);
+  scene.add(model.root, goalie.root);
+  const hide = (q.get('hide') || '').split(',');
+  for (const r of [model.root, goalie.root]) r.traverse((o) => { if (o.isMesh && hide.includes(o.name)) o.visible = false; });
+}
+sel.onchange = build; document.getElementById('lefty').onchange = build;
+build();
+const sk = { x: 0, z: 0, vx: 0, vz: 0, facing: 0, visible: true, anim: { stride: 0, windup: 0, accel: 0, stop: 0, stopSide: 1, twist: 0, look: 0, follow: 0, dangle: 0 }, blade: { lx: -0.38, ly: 0.02, lz: 0.86 }, side: -1, state: 'play', hasPuck: () => sk.puck };
+const gk = { x: 2.2, z: 0, facing: 0, visible: true, butterfly: 0, glove: { lx: 0.45, ly: 0.75, lz: 0.35 }, blocker: { lx: -0.42, ly: 0.62, lz: 0.35 }, stick: { lx: 0.0, lz: 0.6 } };
+let t = 0, last = performance.now();
+const fixedT = q.get('t');
+function frame(now) {
+  const dt = fixedT ? 1 / 60 : Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+  const pose = document.getElementById('pose').value;
+  const side = document.getElementById('lefty').checked ? 1 : -1; sk.side = side;
+  Object.assign(sk.anim, { windup: 0, follow: 0, stop: 0 }); sk.backskating = false; sk.celebrate = false; sk.state = 'play'; sk.puck = false;
+  let speed = 0, lx = side * 0.38, lz = 0.86, ly = 0.02;
+  if (pose === 'skate' || pose === 'stickhandle') speed = 7.5;
+  if (pose === 'back') { speed = 4; sk.backskating = true; }
+  if (pose === 'stop') { speed = 3; sk.anim.stop = 1; }
+  if (pose === 'stickhandle') { sk.puck = true; sk.anim.dangle += dt * 7; const sn = Math.sin(sk.anim.dangle); lx = side * 0.12 + sn * 0.2; lz = 0.8 + Math.cos(sk.anim.dangle * 2) * 0.05; }
+  if (pose === 'windup') { sk.puck = true; sk.anim.windup = 0.5 + 0.5 * Math.sin(t * 2); lx = side * 0.62 * sk.anim.windup + side * 0.12 * (1 - sk.anim.windup); lz = lerp(0.8, -0.02, sk.anim.windup); }
+  if (pose === 'follow') { sk.anim.follow = 0.5 + 0.5 * Math.sin(t * 2); const f = sk.anim.follow; lz = 1.0 + f * 0.45; ly = 0.02 + f * 0.5; lx = side * (0.2 - f * 0.3); }
+  if (pose === 'slap') { const w = 0.5 + 0.5 * Math.sin(t * 2); sk.anim.windup = w; lx = side * (0.38 + w * 0.45); lz = 0.86 - w * 0.65; ly = 0.02 + w * w * 0.55; }
+  if (pose === 'celebrate') sk.celebrate = true;
+  if (pose === 'down') sk.state = 'down';
+  sk.vz = speed; sk.anim.stride += (1.2 + speed * 0.95) * dt;
+  sk.blade.lx = lx; sk.blade.lz = lz; sk.blade.ly = ly;
+  gk.butterfly = pose === 'butterfly' ? 0.5 + 0.5 * Math.sin(t * 1.5) : 0;
+  model.update(sk, dt, t); goalie.update(gk, dt, t);
+  const c = Math.cos(sk.facing), s = Math.sin(sk.facing);
+  puck.position.set(sk.x + s * sk.blade.lz + c * sk.blade.lx, 0.019, sk.z + c * sk.blade.lz - s * sk.blade.lx);
+  puck.visible = sk.puck;
+  const ang = document.getElementById('spin').checked ? t * 0.4 : +(q.get('ang') || 0.6);
+  const dist = +(q.get('dist') || 4.2), ty = +(q.get('ty') || 1.0);
+  camera.position.set(Math.sin(ang) * dist + 1.1 * +(q.get('cx') || 0), ty + 0.3, Math.cos(ang) * dist);
+  camera.lookAt(+(q.get('cx') || 0), ty, 0);
+  renderer.render(scene, camera);
+  if (!fixedT || t < +fixedT) requestAnimationFrame(frame); else window.__done = true;
+}
+const lerp = (a, b, k) => a + (b - a) * k;
+requestAnimationFrame(frame);
+addEventListener('resize', () => { renderer.setSize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); });
+</script></body></html>

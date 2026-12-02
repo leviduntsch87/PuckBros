@@ -9,8 +9,8 @@
 //   afterWait()        a pause set with wait() is over
 // and finish() hands the result to hooks.drillDone.
 
-import * as THREE from '../vendor/three.module.js';
-import { RINK, GOAL, clamp, rand } from './constants.js';
+import * as THREE from '../../vendor/three.module.js';
+import { RINK, GOAL, clamp, rand } from '../core/constants.js';
 import { emptyInput } from './player.js';
 import { steer, clearInput } from './ai.js';
 

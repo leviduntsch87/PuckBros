@@ -1,13 +1,29 @@
 import * as THREE from '../vendor/three.module.js';
-import { RINK, GOAL, TEAMS, clamp } from './constants.js';
-import { buildRink, roundedRectPoints } from './rink.js';
-import { Game } from './game.js';
-import { Input } from './input.js';
-import { Audio } from './audio.js';
-import { Party, Directory, detectLan, lanInfo, warmUp } from './net.js';
-import * as profile from './profile.js';
-import { STICKS, stickById } from './gear.js';
-import { DRILLS, drillById } from './drills.js';
+import { RINK, GOAL, TEAMS, clamp } from './core/constants.js';
+import { buildRink, roundedRectPoints } from './render/rink.js';
+import { Game } from './game/game.js';
+import { Input } from './core/input.js';
+import { Audio } from './core/audio.js';
+import { Party, Directory, detectLan, lanInfo, warmUp } from './net/net.js';
+import * as profile from './core/profile.js';
+import { STICKS, stickById } from './core/gear.js';
+import { DRILLS, drillById } from './game/drills.js';
+import { loadCharacters } from './render/characters.js';
+
+// The player models (built in Blender, see tools/blender) load before anything else.
+{
+  const note = document.createElement('div');
+  note.className = 'load-note';
+  note.textContent = 'Loading players…';
+  document.body.append(note);
+  try {
+    await loadCharacters();
+    note.remove();
+  } catch (e) {
+    note.textContent = 'Could not load the player models. Open the game through a web server (see README).';
+    throw e;
+  }
+}
 
 // ------------------------------------------------------------------ renderer & scene
 const canvas = document.getElementById('view');

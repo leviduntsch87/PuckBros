@@ -1,0 +1,493 @@
+import * as THREE from '../../vendor/three.module.js';
+import { clamp, lerp, PUCK } from '../core/constants.js';
+import { STICKS } from '../core/gear.js';
+import { Rig } from './rig.js';
+import { instantiate, loadPlayerModels, playerModelsReady } from './players.js';
+
+// Hockey players: Blender-built rigged models (tools/blender/build_players.py) posed
+// every frame from the simulation. Skating, stickhandling and shooting are solved
+// here so the stick blade always sits exactly where the physics puts it; the
+// celebration, the fall and the goalie's butterfly are clips authored in Blender.
+//
+// Local frame of every character: +Z forward, +X the character's left, Y up.
+
+export const SKATER_SCALE = 0.84; // drawn a little under life size so the nets read big
+export const GOALIE_SCALE = 0.9;
+export const loadCharacters = loadPlayerModels;
+export const charactersReady = playerModelsReady;
+
+const smooth = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const damp = (cur, target, rate, dt) => lerp(cur, target, 1 - Math.exp(-rate * dt));
+
+const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
+const Z = new THREE.Vector3(0, 0, 1);
+const LIE = (3 * Math.PI) / 4; // 135 degrees between shaft and blade
+
+// scratch
+const q1 = new THREE.Quaternion();
+const q2 = new THREE.Quaternion();
+const q3 = new THREE.Quaternion();
+const v1 = new THREE.Vector3();
+const v2 = new THREE.Vector3();
+const v3 = new THREE.Vector3();
+const m4 = new THREE.Matrix4();
+const m4b = new THREE.Matrix4();
+
+function yawPitch(out, yaw, pitch, roll = 0) {
+  q2.setFromAxisAngle(X, pitch);
+  q3.setFromAxisAngle(Z, roll);
+  return out.setFromAxisAngle(Y, yaw).multiply(q2).multiply(q3);
+}
+
+// Leaf bones have no child to point at; their rest directions match the Blender script.
+function leafDirs(rigRoot) {
+  const dirs = { head: new THREE.Vector3(0, 1, 0), foot_L: new THREE.Vector3(0, -0.095, 0.17), foot_R: new THREE.Vector3(0, -0.095, 0.17) };
+  return dirs;
+}
+
+// Shared setup for skaters and goalies.
+function makeBody(kind, team, opts) {
+  const inst = instantiate(kind, team, opts);
+  const root = new THREE.Group();
+  root.add(inst.scene);
+  inst.scene.updateMatrixWorld(true);
+  const rig = new Rig(inst.armature, leafDirs());
+  // hands: rest direction continues the forearm; grip axis = forward, square to it
+  for (const n of ['L', 'R']) {
+    const r = rig.rest['hand_' + n];
+    r.dir = rig.rest['hand_' + n].msp.clone().sub(rig.rest['forearm_' + n].msp).normalize();
+    r.grip = Z.clone().addScaledVector(r.dir, -r.dir.z).normalize();
+    r.palm = new THREE.Vector3().crossVectors(r.dir, r.grip).multiplyScalar(n === 'L' ? 1 : -1);
+  }
+  // The stick is drawn from its own frame (heel at the origin, blade along +x, forehand
+  // +z). Keep it under the armature so gameplay can place it directly; clips move the
+  // 'stick' bone, and `offset` maps that bone onto the stick.
+  let stickOffset = null;
+  if (inst.stick) {
+    const inv = m4.copy(inst.armature.matrixWorld).invert();
+    const stickMS = new THREE.Matrix4().multiplyMatrices(inv, inst.stick.matrixWorld);
+    const boneMS = new THREE.Matrix4().multiplyMatrices(inv, rig.bones.stick.matrixWorld);
+    stickOffset = boneMS.invert().multiply(stickMS);
+    inst.armature.add(inst.stick);
+    inst.stick.matrixAutoUpdate = false;
+    inst.stick.matrix.copy(stickMS);
+  }
+  return { inst, root, rig, stickOffset };
+}
+
+// Sample a Blender clip at time t (seconds) into the rig, returning a pose snapshot.
+function sampleClip(body, name, t, out) {
+  const { inst, rig } = body;
+  const a = inst.actions[name];
+  if (!a) return null;
+  for (const k in inst.actions) inst.actions[k].weight = 0;
+  a.weight = 1;
+  a.time = clamp(t, 0, a.getClip().duration - 1e-3); // the clip end would wrap to frame 0
+  inst.mixer.update(0);
+  rig.refreshAll();
+  return rig.snapshot(out);
+}
+
+// Place a rigid stick: blade heel at `heel`, shaft running toward `u`, forehand facing nf.
+// h = +1 for a left shot (the modelled stick), -1 mirrors it for a right shot.
+function stickMatrix(out, heel, b, nf, h) {
+  v3.crossVectors(nf, b).multiplyScalar(h);
+  return out.makeBasis(b, v3, nf).setPosition(heel);
+}
+
+// ------------------------------------------------------------------ skater
+
+const STICK_LEN = 1.29; // heel to knob, model units (matches the Blender stick)
+const BLADE_MID = 0.15;
+
+export function createSkaterModel(team, number, leftShot, stickStyle = null) {
+  const body = makeBody('skater', team, { number, stick: stickStyle || STICKS[0] });
+  const { inst, root, rig } = body;
+  const side = leftShot ? 1 : -1; // blade side in local x
+  const h = side; // stick handedness
+  const top = side > 0 ? 'R' : 'L'; // top hand holds the knob, opposite the blade
+  const bot = side > 0 ? 'L' : 'R';
+  const sTop = top === 'L' ? 1 : -1;
+  const sBot = -sTop;
+
+  const st = {
+    celebT: 0,
+    downT: 0,
+    celebClock: 0,
+    backT: 0,
+    oneHand: 0,
+    bank: 0,
+    nf: new THREE.Vector3(-side, 0, 1).normalize(),
+    snapA: [],
+    snapB: [],
+  };
+  const B = new THREE.Vector3();
+  const T = new THREE.Vector3();
+  const heel = new THREE.Vector3();
+  const u = new THREE.Vector3();
+  const nf = new THREE.Vector3();
+  const bdir = new THREE.Vector3();
+  const knob = new THREE.Vector3();
+  const df = new THREE.Vector3();
+  const tmp = new THREE.Vector3();
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const grip = new THREE.Vector3();
+  const pole = new THREE.Vector3();
+  const foot = new THREE.Vector3();
+  const fdir = new THREE.Vector3();
+  const qa = new THREE.Quaternion();
+
+  // Foot placement for one leg at stride phase ph. Returns [x, lift, z, yaw, roll].
+  function strideFoot(s, ph, amt, turn) {
+    const cyc = ((ph % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const u01 = cyc / (Math.PI * 2);
+    const outer = Math.max(0, -s * turn);
+    const inner = Math.max(0, s * turn);
+    const reach = 0.34 * amt;
+    let x, y, z, yaw, roll;
+    if (u01 < 0.5) {
+      // push: the blade carves out and back, toe turned out, on the inside edge
+      const p = u01 / 0.5;
+      const e = Math.pow(p, 1.25);
+      const out = reach * e * (1 - inner) - 0.16 * amt * inner * e;
+      x = s * (0.13 + out);
+      z = 0.07 * amt - 0.27 * amt * p;
+      y = 0;
+      yaw = s * 0.62 * amt * Math.min(1, p * 1.6) * (1 - inner * 0.6);
+      roll = s * 0.32 * amt * Math.sin(p * Math.PI);
+    } else {
+      // recovery: lift, draw the foot back under the hips and set it down ahead
+      const r = (u01 - 0.5) / 0.5;
+      const back = 1 - smooth(0, 0.75, r);
+      const cross = outer * 0.22 * smooth(0.25, 0.9, r);
+      x = s * (0.13 + reach * back - cross);
+      z = lerp(-0.2 * amt, 0.07 * amt + 0.05 * outer, smooth(0.1, 1, r));
+      y = 0.085 * amt * Math.sin(Math.PI * Math.min(1, r * 1.12));
+      yaw = s * 0.62 * amt * (1 - smooth(0, 0.7, r));
+      roll = 0;
+    }
+    return [x, y, z, yaw, roll];
+  }
+
+  function backFoot(s, ph, amt) {
+    const cyc = ((ph % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+    const u01 = cyc / (Math.PI * 2);
+    if (u01 < 0.5) {
+      const p = u01 / 0.5;
+      const c = Math.sin(p * Math.PI);
+      return [s * (0.15 + 0.15 * amt * c), 0, lerp(-0.06, 0.15, p) * amt, -s * 0.45 * amt * c, s * 0.22 * amt * c];
+    }
+    const r = (u01 - 0.5) / 0.5;
+    return [s * 0.15, 0.03 * amt * Math.sin(r * Math.PI), lerp(0.15, -0.06, r) * amt, 0, 0];
+  }
+
+  function placeLeg(n, s, f, kneeOut) {
+    foot.set(f[0], 0.165 + f[1], f[2]);
+    pole.set(Math.sin(f[3] * 0.7) + s * kneeOut, 0.15, Math.cos(f[3] * 0.7));
+    rig.twoBone('thigh_' + n, 'shin_' + n, foot, pole, Z);
+    yawPitch(qa, f[3], 0, f[4]);
+    rig.rotate('foot_' + n, qa);
+  }
+
+  // The fist closes round the shaft ~8 cm past the wrist: move a grip point to the wrist.
+  function wristFor(n, g, shaftDown) {
+    fdir.subVectors(g, rig.pos('upperarm_' + n));
+    fdir.addScaledVector(shaftDown, -fdir.dot(shaftDown)).normalize();
+    g.addScaledVector(fdir, -0.075);
+  }
+
+  // Hand grip: fist round the shaft, thumb toward the blade.
+  function gripHand(n, shaftDown) {
+    const fore = rig.pos('hand_' + n);
+    fdir.subVectors(fore, rig.pos('forearm_' + n)).normalize();
+    fdir.addScaledVector(shaftDown, -fdir.dot(shaftDown));
+    if (fdir.lengthSq() < 1e-6) fdir.set(0, -1, 0);
+    rig.aim('hand_' + n, fdir, shaftDown, rig.rest['hand_' + n].grip);
+  }
+
+  const model = {
+    root,
+    setStick: inst.setStick,
+    update(sk, dt, time) {
+      root.visible = sk.visible;
+      if (!sk.visible) return;
+      dt = Math.min(dt || 0.016, 0.05);
+      root.position.set(sk.x, 0, sk.z);
+      root.scale.setScalar(SKATER_SCALE);
+      const S = SKATER_SCALE;
+      const an = sk.anim;
+      const speed = Math.hypot(sk.vx, sk.vz);
+      const amt = clamp(speed / 7, 0, 1);
+      const w = an.windup || 0;
+      const fol = an.follow || 0;
+      const stop = an.stop || 0;
+      const hasPuck = sk.hasPuck ? sk.hasPuck() : false;
+      st.backT = damp(st.backT, sk.backskating ? 1 : 0, 7, dt);
+      const turn = clamp((an.twist || 0) / 0.25, -1, 1) * amt * (1 - st.backT);
+      st.bank = damp(st.bank, -turn * 0.2 + (stop > 0 ? -(an.stopSide || 1) * 0.12 * stop : 0), 8, dt);
+      root.rotation.set(0, sk.facing, st.bank, 'XYZ');
+
+      st.celebT = damp(st.celebT, sk.celebrate ? 1 : 0, 5, dt);
+      st.celebClock = sk.celebrate ? st.celebClock + dt : 0;
+      st.downT = damp(st.downT, sk.state === 'down' ? 1 : 0, sk.state === 'down' ? 7 : 3, dt);
+
+      rig.reset();
+      const ph = an.stride || 0;
+      const back = st.backT;
+
+      // ---- hips: crouch with speed and when loading a shot, sway over the glide leg
+      const crouch = 0.1 + 0.09 * amt + 0.07 * w + 0.12 * stop + 0.05 * back;
+      const sway = -Math.sin(ph) * 0.045 * amt * (1 - back * 0.6);
+      const hx = sway + side * 0.06 * w - side * 0.05 * fol;
+      const hy = 1.0 - crouch + Math.cos(ph * 2) * 0.012 * amt;
+      const hz = -0.03 * stop - 0.02 * back;
+      const stopYaw = (an.stopSide || 1) * 0.95 * stop;
+      const hipYaw = Math.sin(ph) * 0.13 * amt * (1 - back) + side * 0.28 * w - side * 0.22 * fol + stopYaw;
+      yawPitch(qa, hipYaw, 0.12 + 0.1 * amt, Math.sin(ph) * 0.05 * amt);
+      rig.rotate('hips', qa, v1.set(hx, hy, hz));
+
+      // ---- upper body: lean with speed, counter-rotate the shoulders, wind up shots
+      let lean = 0.32 + 0.34 * amt + 0.12 * (an.accel || 0);
+      lean = lerp(lean, 0.2 + 0.1 * amt, back);
+      lean = lerp(lean, -0.02, stop);
+      lean += 0.1 * w + 0.16 * fol;
+      const tw = -hipYaw * 0.75 + side * 0.62 * w - side * 0.45 * fol + turn * 0.3 + stopYaw * 0.15;
+      yawPitch(qa, hipYaw + (tw - hipYaw) * 0.45, lean * 0.6);
+      rig.rotate('spine', qa);
+      yawPitch(qa, tw, lean);
+      rig.rotate('chest', qa);
+      const look = clamp(an.look || 0, -0.9, 0.9);
+      yawPitch(qa, tw * 0.6 + look * 0.4, lean * 0.4);
+      rig.rotate('neck', qa);
+      yawPitch(qa, look + tw * 0.2 - hipYaw * 0.1, -0.06 + 0.12 * fol);
+      rig.rotate('head', qa);
+      rig.refreshAll();
+
+      // ---- legs
+      for (const [n, s] of [['L', 1], ['R', -1]]) {
+        const legPh = ph + (s > 0 ? 0 : Math.PI);
+        const f = strideFoot(s, legPh, amt, turn);
+        if (back > 0.01) {
+          const b = backFoot(s, legPh, amt);
+          for (let i = 0; i < 5; i++) f[i] = lerp(f[i], b[i], back);
+        }
+        if (stop > 0) {
+          // hockey stop: both skates turned across, feet wide, edges dug in
+          const ss = an.stopSide || 1;
+          const sf = [s * 0.21, 0, s * ss * 0.1 - 0.02, ss * 1.25, -ss * 0.35];
+          for (let i = 0; i < 5; i++) f[i] = lerp(f[i], sf[i], stop);
+        }
+        // shots: plant the back leg wide, then push onto the front one
+        f[0] += s * 0.04 * w;
+        f[2] += (s === side ? -0.06 : 0.05) * w;
+        placeLeg(n, s, f, 0.12 + 0.1 * stop);
+      }
+
+      // ---- stick: rigid, blade where the physics says, shaft toward the top hand
+      const blade = sk.blade;
+      B.set(blade.lx / S, blade.ly / S, blade.lz / S);
+      if (!hasPuck && w > 0) {
+        // slap shot: the physics only needs the blade near the ice, but the stick is
+        // drawn coming back high over the shoulder
+        const k = w * w;
+        B.x += side * 0.2 * k;
+        B.y += 0.95 * k;
+        B.z -= 0.35 * k;
+      }
+      const chest = rig.pos('chest');
+      // top hand: in front of the opposite hip, pulled back on a windup, high on the follow-through
+      T.set(-side * 0.1, 0, 0.4).applyAxisAngle(Y, tw * 0.7).add(v1.set(0, rig.pos('hips').y + 0.1, rig.pos('hips').z));
+      T.x += side * 0.1 * w;
+      T.z += -0.1 * w;
+      T.y += (hasPuck ? 0.05 * w : 0.28 * w * w);
+      T.x += -side * 0.06 * fol;
+      T.y += 0.14 * fol;
+      if (sk.pokeT > 0) T.z += 0.18 * Math.sin((sk.pokeT / 0.32) * Math.PI);
+      // forehand: toward the middle and forward; square to the target while shooting
+      df.set(-side * 0.75, 0, 0.66).lerp(v1.set(-side * 0.25, 0, 1), Math.max(w, fol)).normalize();
+      // stickhandling: the blade trails the puck, cupping it forehand then backhand
+      let m = 1;
+      if (hasPuck) {
+        const calm = 1 - w;
+        m = clamp(-side * Math.cos(an.dangle || 0) * 2.2 * calm + w, -1, 1);
+      }
+      const off = PUCK.R / S + 0.01;
+      heel.copy(B);
+      const reach = (rig.rest['upperarm_' + top].len + rig.rest['forearm_' + top].len) * 0.97;
+      const shoulder = rig.pos('upperarm_' + top);
+      for (let it = 0; it < 4; it++) {
+        u.subVectors(T, heel).normalize();
+        // forehand normal: the wanted direction made square to the shaft, rolled so the
+        // blade lies as flat on the ice as the shaft angle allows
+        e1.copy(df).addScaledVector(u, -df.dot(u));
+        if (e1.lengthSq() < 1e-6) e1.set(-side, 0, 0);
+        e1.normalize();
+        e2.crossVectors(u, e1);
+        // blade dir b(theta) = rot(u, -h*LIE about nf(theta)); find theta with b.y ~ 0
+        let bestT = 0;
+        let best = 1e9;
+        for (let k = -6; k <= 6; k++) {
+          const th = k * 0.15;
+          nf.copy(e1).multiplyScalar(Math.cos(th)).addScaledVector(e2, Math.sin(th));
+          bdir.copy(u).applyAxisAngle(nf, -h * LIE);
+          const score = Math.abs(bdir.y + 0.03) * 3 + Math.abs(th) * 0.35;
+          if (score < best) {
+            best = score;
+            bestT = th;
+          }
+        }
+        nf.copy(e1).multiplyScalar(Math.cos(bestT)).addScaledVector(e2, Math.sin(bestT));
+        bdir.copy(u).applyAxisAngle(nf, -h * LIE);
+        heel.copy(B).addScaledVector(bdir, -BLADE_MID).addScaledVector(nf, -off * m);
+        heel.y = B.y - 0.025 - bdir.y * BLADE_MID;
+        knob.copy(heel).addScaledVector(u, STICK_LEN);
+        // keep the knob within the top hand's reach
+        grip.copy(knob).addScaledVector(u, -0.06);
+        tmp.subVectors(grip, shoulder);
+        if (tmp.length() > reach) T.copy(shoulder).addScaledVector(tmp.normalize(), reach * 0.97).addScaledVector(u, 0.06);
+        else if (it > 0) break;
+      }
+      // smooth the face so the blade never snaps between frames
+      st.nf.lerp(nf, 1 - Math.exp(-dt * 30)).normalize();
+
+      // ---- arms
+      const shaftDown = v2.copy(u).negate();
+      grip.copy(knob).addScaledVector(u, -0.06);
+      wristFor(top, grip, shaftDown);
+      pole.set(sTop * 1, -0.35, -0.45);
+      rig.twoBone('upperarm_' + top, 'forearm_' + top, grip, pole, v1.set(0, 0, -1));
+      gripHand(top, shaftDown);
+      // bottom hand slides down the shaft; at speed without the puck it lets go and swings
+      st.oneHand = damp(st.oneHand, !hasPuck && amt > 0.7 && w < 0.05 && fol < 0.05 && !back && !stop ? 1 : 0, 4, dt);
+      const slide = 0.42 + 0.08 * w + 0.06 * fol;
+      grip.copy(knob).addScaledVector(u, -slide);
+      wristFor(bot, grip, shaftDown);
+      if (st.oneHand > 0.01) {
+        const sh = rig.pos('upperarm_' + bot);
+        const swing = Math.sin(ph) * (bot === 'L' ? 1 : -1);
+        v1.set(sh.x + sBot * (0.1 + 0.08 * swing), sh.y - 0.48 + 0.05 * Math.abs(swing), sh.z + 0.12 + 0.22 * swing);
+        grip.lerp(v1, st.oneHand);
+      }
+      pole.set(sBot * 0.8, -0.6, -0.35);
+      rig.twoBone('upperarm_' + bot, 'forearm_' + bot, grip, pole, v1.set(0, 0, -1));
+      if (st.oneHand < 0.6) gripHand(bot, shaftDown);
+
+      // ---- authored clips: celebration and falling down
+      const clipW = Math.max(st.celebT, st.downT);
+      let useClipStick = false;
+      if (clipW > 0.01) {
+        const proc = rig.snapshot(st.snapA);
+        const clip = st.downT >= st.celebT ? sampleClip(body, 'Fall', st.downT * 1.0, st.snapB) : sampleClip(body, 'Celebrate', Math.min(st.celebClock, 2.0), st.snapB);
+        if (clip) {
+          rig.order.forEach((b, i) => {
+            b.quaternion.copy(proc[i].q);
+            b.position.copy(proc[i].p);
+          });
+          rig.refreshAll();
+          rig.blendTo(clip, smooth(0, 1, clipW));
+          useClipStick = clipW > 0.5;
+        }
+      }
+      const sm = inst.stick;
+      if (sm) {
+        if (useClipStick && body.stickOffset) {
+          const ms = rig.ms.stick;
+          m4b.compose(ms.p, ms.q, v1.set(1, 1, 1)).multiply(body.stickOffset);
+          sm.matrix.copy(m4b);
+        } else {
+          bdir.copy(u).applyAxisAngle(st.nf, -h * LIE);
+          stickMatrix(sm.matrix, heel, bdir, st.nf, h);
+        }
+        sm.matrixWorldNeedsUpdate = true;
+      }
+      root.position.y = 0;
+    },
+  };
+  return model;
+}
+
+// ------------------------------------------------------------------ goalie
+
+export function createGoalieModel(team) {
+  const body = makeBody('goalie', team, { number: 1, stick: { shaft: 0x2b2b2b, accent: 0xf2f2f2, blade: 0xf2f2f2, tape: 0xf2f2f2, knob: 0x1a1a1a, id: 'goalie' } });
+  const { inst, root, rig } = body;
+  const st = { snap: [] };
+  const hand = new THREE.Vector3();
+  const pole = new THREE.Vector3();
+  const heel = new THREE.Vector3();
+  const u = new THREE.Vector3();
+  const nf = new THREE.Vector3();
+  const bdir = new THREE.Vector3();
+  const qa = new THREE.Quaternion();
+  return {
+    root,
+    update(gk, dt) {
+      root.visible = gk.visible;
+      if (!gk.visible) return;
+      root.position.set(gk.x, 0, gk.z);
+      root.rotation.set(0, gk.facing, 0);
+      root.scale.setScalar(GOALIE_SCALE);
+      const S = 1 / GOALIE_SCALE;
+      const b = clamp(gk.butterfly || 0, 0, 1);
+      rig.reset();
+      if (!sampleClip(body, 'Butterfly', b * 1.0, st.snap)) rig.refreshAll();
+      // head up, tracking the play
+      yawPitch(qa, 0, -0.1 - 0.15 * b);
+      rig.rotate('head', qa);
+      rig.refreshAll();
+      // trapper (left) and blocker (right) go where the save logic puts them
+      hand.set(gk.glove.lx * S, gk.glove.ly * S, gk.glove.lz * S);
+      rig.twoBone('upperarm_L', 'forearm_L', hand, pole.set(1, -0.5, -0.4), v1.set(0, 0, -1));
+      rig.aim('hand_L', v1.set(0.15, 0.85, 0.35), v2.set(-0.25, 0.05, 1), rig.rest.hand_L.palm);
+      hand.set(gk.blocker.lx * S, gk.blocker.ly * S, gk.blocker.lz * S);
+      rig.twoBone('upperarm_R', 'forearm_R', hand, pole.set(-1, -0.5, -0.4), v1.set(0, 0, -1));
+      rig.aim('hand_R', v1.set(-0.1, 0.6, 0.55), v2.set(0.15, 0.1, 1), v3.copy(rig.rest.hand_R.palm).negate());
+      // stick: paddle on the ice at the stick point, shaft up into the blocker hand
+      const sm = inst.stick;
+      if (sm) {
+        const hp = rig.pos('hand_R');
+        const P = v3.set(gk.stick.lx * S, 0, gk.stick.lz * S);
+        heel.copy(P);
+        for (let it = 0; it < 3; it++) {
+          u.subVectors(hp, heel).normalize();
+          nf.copy(Z).addScaledVector(u, -u.z).normalize();
+          bdir.copy(u).applyAxisAngle(nf, -LIE);
+          heel.copy(P).addScaledVector(bdir, -0.19);
+          heel.y = Math.max(0, -bdir.y * 0.19);
+        }
+        stickMatrix(sm.matrix, heel, bdir, nf, 1);
+        sm.matrixWorldNeedsUpdate = true;
+      }
+    },
+  };
+}
+const v1b = new THREE.Vector3();
+
+// ------------------------------------------------------------------ puck mesh
+
+export function createPuckModel() {
+  const g = new THREE.Group();
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(PUCK.R, PUCK.R, PUCK.H, 24), new THREE.MeshStandardMaterial({ color: 0x0a0a0a, roughness: 0.5 }));
+  m.castShadow = true;
+  m.position.y = PUCK.H / 2;
+  g.add(m);
+  // glow ring to make the puck readable from the broadcast camera
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(PUCK.R * 1.5, PUCK.R * 2.4, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffeb3b, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.003;
+  g.add(ring);
+  const shadow = new THREE.Mesh(
+    new THREE.CircleGeometry(PUCK.R * 1.3, 18),
+    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  return { group: g, puck: m, ring, shadow };
+}

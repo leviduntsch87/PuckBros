@@ -237,3 +237,9 @@ kbd { background: #1d2a40; border: 1px solid #34486a; border-bottom-width: 3px; 
   #drillHud { min-width: 0; width: calc(100% - 32px); }
   #drillHud .dh-row { font-size: 18px; }
 }
+
+.load-note {
+  position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 50;
+  padding: 8px 16px; border-radius: 999px; background: rgba(10, 15, 26, 0.85); color: #e8eef7;
+  font: 600 14px system-ui, sans-serif; letter-spacing: 0.02em;
+}

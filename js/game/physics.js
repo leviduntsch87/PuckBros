@@ -1,4 +1,4 @@
-import { RINK, GOAL, PUCK, G, clamp } from './constants.js';
+import { RINK, GOAL, PUCK, G, clamp } from '../core/constants.js';
 
 // Signed contact with the rounded-rectangle boards for a circle of radius r.
 // Returns { nx, nz, pen } with the normal pointing back into the rink, or null.

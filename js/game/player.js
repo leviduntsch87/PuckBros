@@ -1,4 +1,4 @@
-import { RINK, GOAL, PUCK, SKATER, G, clamp, lerp, rotateToward, angleTo, wrapAngle, rand } from './constants.js';
+import { RINK, GOAL, PUCK, SKATER, G, clamp, lerp, rotateToward, angleTo, wrapAngle, rand } from '../core/constants.js';
 import { boardContact, collideCircleWithGoals, launchVelocity } from './physics.js';
 
 export function emptyInput() {

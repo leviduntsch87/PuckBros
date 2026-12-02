@@ -1,4 +1,4 @@
-import { RINK, GOAL, clamp, rand, angleTo } from './constants.js';
+import { RINK, GOAL, clamp, rand, angleTo } from '../core/constants.js';
 
 // Steering: converts a destination into the same input a human would give.
 export function steer(sk, tx, tz, opts = {}) {

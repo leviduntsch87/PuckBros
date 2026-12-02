@@ -1,5 +1,5 @@
-import * as THREE from '../vendor/three.module.js';
-import { RINK, GOAL, DOTS } from './constants.js';
+import * as THREE from '../../vendor/three.module.js';
+import { RINK, GOAL, DOTS } from '../core/constants.js';
 
 // ---------- geometry helpers ----------
 
