@@ -377,7 +377,10 @@ export class Skater {
     const speed = lerp(20, isSlap ? 46 : 36, Math.pow(power, 1.1)) * sk.shot;
     const v = launchVelocity(puck.x, 0.03, puck.z, tx, ty, tz, speed);
     // accuracy error grows with power and skating speed
-    const err = (0.02 + power * 0.045 + this.speed * 0.002) * (1.25 - sk.acc) * (this.controlled ? 0.7 : 1);
+    // shot spread: your own shots are much tighter so you can pick corners
+    const err = this.controlled
+      ? (0.004 + power * 0.008 + this.speed * 0.0008) * (1.25 - sk.acc) * 2.2
+      : (0.02 + power * 0.045 + this.speed * 0.002) * (1.25 - sk.acc);
     const e = rand(-err, err);
     const c = Math.cos(e);
     const s = Math.sin(e);
@@ -387,7 +390,7 @@ export class Skater {
     puck.y = 0.03;
     puck.vx = vx + this.vx * 0.25;
     puck.vz = vz + this.vz * 0.25;
-    puck.vy = clamp(v.vy + rand(-err, err) * 6, 0, 10);
+    puck.vy = clamp(v.vy + rand(-err, err) * (this.controlled ? 2 : 6), 0, 10);
     puck.spin = rand(-30, 30);
     puck.touch(this);
     puck.shooter = this;
@@ -678,7 +681,7 @@ export class Goalie {
     this.butterfly = clamp(this.butterfly + Math.sign(bTarget - this.butterfly) * bRate * dt, 0, 1);
 
     // limbs
-    const limbSpd = 2.5 * sk.speed * dt;
+    const limbSpd = 2.0 * sk.speed * dt;
     const moveLimb = (L, base, tgt) => {
       let gx = base.lx;
       let gy = base.ly - this.butterfly * 0.25;

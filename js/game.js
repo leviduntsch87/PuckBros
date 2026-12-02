@@ -10,26 +10,26 @@ const DIFFICULTY = {
   easy: {
     sk: { speed: 0.9, accel: 0.88, agility: 0.9, shot: 0.9, acc: 0.55, poke: 0.6 },
     ai: { think: 0.4, aggr: 0.6, shootiness: 0.8, aimErr: 0.35 },
-    gk: { react: 0.24, move: 0.85, speed: 0.85, reach: 0.85, catch: 0.45 },
+    gk: { react: 0.32, move: 0.85, speed: 0.85, reach: 0.85, catch: 0.45 },
     faceoff: 0.4,
   },
   normal: {
     sk: { speed: 0.97, accel: 0.98, agility: 1, shot: 1, acc: 0.75, poke: 0.8 },
     ai: { think: 0.26, aggr: 0.9, shootiness: 1, aimErr: 0.22 },
-    gk: { react: 0.2, move: 1, speed: 1, reach: 1, catch: 0.55 },
+    gk: { react: 0.27, move: 1, speed: 1, reach: 1, catch: 0.55 },
     faceoff: 0.5,
   },
   hard: {
     sk: { speed: 1.03, accel: 1.08, agility: 1.08, shot: 1.05, acc: 0.9, poke: 0.95 },
     ai: { think: 0.15, aggr: 1.2, shootiness: 1.15, aimErr: 0.12 },
-    gk: { react: 0.13, move: 1.1, speed: 1.12, reach: 1.08, catch: 0.7 },
+    gk: { react: 0.19, move: 1.1, speed: 1.12, reach: 1.08, catch: 0.7 },
     faceoff: 0.58,
   },
 };
 const USER_TEAM = {
   sk: { speed: 1, accel: 1, agility: 1, shot: 1, acc: 0.8, poke: 0.85 },
   ai: { think: 0.22, aggr: 0.9, shootiness: 1, aimErr: 0.2 },
-  gk: { react: 0.19, move: 1.0, speed: 1.0, reach: 1, catch: 0.58 },
+  gk: { react: 0.25, move: 1.0, speed: 1.0, reach: 1, catch: 0.58 },
 };
 
 const ROLES = { 1: ['C'], 2: ['F', 'D'], 3: ['C', 'W', 'D'] };
@@ -718,7 +718,9 @@ export class Game {
       // aim: lateral input picks the post, charge picks the height
       const p = c.charge;
       if (ui.shoot || c.charge > 0) {
-        inp.aim = { z: Math.abs(mz) > 0.35 ? Math.sign(mz) * 0.52 : (this.goalieDefending(c.team).z > 0 ? -0.5 : 0.5), y: Math.min(0.9, 0.1 + p * 0.85) };
+        // hold a direction = pick that corner (just inside the post); no direction = the side the goalie isn't on.
+        // A quick tap stays low; the longer you charge, the higher it goes, up to just under the bar.
+        inp.aim = { z: Math.abs(mz) > 0.35 ? Math.sign(mz) * 0.74 : (this.goalieDefending(c.team).z > 0 ? -0.7 : 0.7), y: Math.min(1.06, 0.12 + p * 1.0) };
       }
       inp.check = inp.poke = false;
     } else {
