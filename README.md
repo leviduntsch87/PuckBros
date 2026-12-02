@@ -1,6 +1,6 @@
 # Puck Bros 🏒
 
-A 3D hockey game for the browser: cel-shaded cartoon players in full gear, a regulation-size rink, physics for skating and the puck, and the main rules of hockey.
+A 3D hockey game for the browser: realistic rigged players in full gear (modelled in Blender), a regulation-size rink, physics for skating and the puck, and the main rules of hockey.
 
 ## Run it
 
@@ -10,7 +10,7 @@ It's plain HTML and JavaScript ES modules (Three.js is included in `vendor/`), s
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000. It also works as-is on GitHub Pages.
+Then open http://localhost:8000. It also works as-is on GitHub Pages. (Opening `index.html` straight from disk won't work: browsers block loading the player models from `file://`.)
 
 ## Modes
 - **1 v 1, 2 v 2, 3 v 3**: each team also has a goalie. Play as Center, Wing, Forward, Defense, or **Goalie**. You can switch players (E) or take over your goalie (G) at any time.
@@ -102,3 +102,38 @@ Keep the server window open while you play. If your computer asks whether to all
 | M | Mute |
 
 Gamepads are supported too.
+
+## Players and animation (Blender pipeline)
+The skater and goalie are built in Blender by a Python script, `tools/blender/build_players.py`, and exported to `assets/models/skater.glb` and `goalie.glb`. Each model has:
+- A full kit: jersey with shoulder yoke, V-neck, striped hem and sleeves, crest and numbers; breezers; striped socks over shin guards; laced skates with holders and steel; gloves; a helmet with visor and chin strap, or a goalie mask with a cage, pads, blocker and trapper.
+- A 20-bone skeleton with smooth skin weights, plus a stick bone.
+- Clips authored in Blender: `Celebrate` and `Fall` for skaters, `Butterfly` for goalies.
+
+**Team colours.** Every face of the kit stores a colour slot (primary, secondary, trim, skate black, and so on) in its UVs. The game paints the slots with the colours of whichever team is playing, so one model works for every team (`js/render/players.js`). Skin tone, hair and eye colour vary from player to player.
+
+**Animation.** Skating, stickhandling and shooting can't be canned clips: the blade has to be exactly where the physics puts it. `js/render/characters.js` poses the skeleton every frame with two-bone IK (`js/render/rig.js`):
+- A skating stride that pushes out on the inside edge and recovers under the hips, crossovers in turns, backward C-cuts, and a two-skate hockey stop.
+- Hip sway, a forward lean that grows with speed, and shoulders that counter-rotate.
+- A rigid stick with a real 135° lie, whose blade trails the puck and cups it forehand and backhand. Both hands grip the shaft; the bottom hand lets go and swings when you sprint without the puck.
+- A wind-up, weight shift and follow-through on shots, with the stick drawn high for slapshots.
+
+**Rebuilding the models** (only needed if you change the script):
+
+```bash
+pip install bpy        # Blender as a Python module (Python 3.11+); or use Blender itself
+python tools/blender/build_players.py
+```
+
+or `blender --background --python tools/blender/build_players.py`. Open `tools/viewer.html` from the local server to inspect the models in every pose and team colour.
+
+## Code layout
+| Folder | What's there |
+| --- | --- |
+| `js/main.js` | Entry point: renderer, camera, menus, HUD and the game loop |
+| `js/core/` | Constants, input, audio, accounts and tokens (`profile.js`), stick designs (`gear.js`) |
+| `js/game/` | Simulation: game flow and rules, skater/goalie physics, AI, drills, replays |
+| `js/net/` | Online and LAN parties (`net.js`) and the relay tunnel (`relay.js`) |
+| `js/render/` | Rink, player models and animation (`players.js`, `rig.js`, `characters.js`) |
+| `assets/models/` | Player models built by `tools/blender/build_players.py` |
+| `tools/` | The Blender build script and a model viewer |
+| `vendor/` | Three.js (plus its glTF loader) and PeerJS |
