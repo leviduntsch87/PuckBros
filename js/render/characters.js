@@ -11,8 +11,9 @@ import { instantiate, loadPlayerModels, playerModelsReady } from './players.js';
 //
 // Local frame of every character: +Z forward, +X the character's left, Y up.
 
-export const SKATER_SCALE = 0.92; // drawn a little under life size so the nets read big
-export const GOALIE_SCALE = 0.95;
+// Life size: the models are ~1.85 m players on a regulation rink with 4 ft nets.
+export const SKATER_SCALE = 1.0;
+export const GOALIE_SCALE = 1.0;
 
 // Where the glove's fist closes, from the wrist (see GS and GRIP in build_players.py):
 // along the hand and toward the palm. The stick shaft runs through this point.
@@ -89,14 +90,33 @@ function makeBody(kind, team, opts) {
 }
 
 // Sample a Blender clip at time t (seconds) into the rig, returning a pose snapshot.
+// The tracks are evaluated directly rather than through AnimationMixer: the mixer
+// only writes a bone when its value changed since the last update, and the rig is
+// reset to rest every frame, so a clip held on one frame (a goalie staying down in
+// the butterfly, a celebration's last beat) would snap back to the rest pose.
 function sampleClip(body, name, t, out) {
   const { inst, rig } = body;
   const a = inst.actions[name];
   if (!a) return null;
-  for (const k in inst.actions) inst.actions[k].weight = 0;
-  a.weight = 1;
-  a.time = clamp(t, 0, a.getClip().duration - 1e-3); // the clip end would wrap to frame 0
-  inst.mixer.update(0);
+  body.clipTracks ||= {};
+  let tracks = body.clipTracks[name];
+  if (!tracks) {
+    tracks = [];
+    for (const tr of a.getClip().tracks) {
+      const dot = tr.name.lastIndexOf('.');
+      const bone = rig.bones[tr.name.slice(0, dot)];
+      const prop = tr.name.slice(dot + 1);
+      if (!bone || (prop !== 'quaternion' && prop !== 'position')) continue;
+      tracks.push({ bone, prop, interp: tr.createInterpolant() });
+    }
+    body.clipTracks[name] = tracks;
+  }
+  const time = clamp(t, 0, a.getClip().duration);
+  for (const k of tracks) {
+    const v = k.interp.evaluate(time);
+    if (k.prop === 'quaternion') k.bone.quaternion.set(v[0], v[1], v[2], v[3]).normalize();
+    else k.bone.position.set(v[0], v[1], v[2]);
+  }
   rig.refreshAll();
   return rig.snapshot(out);
 }
@@ -128,7 +148,6 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
     downT: 0,
     celebClock: 0,
     backT: 0,
-    oneHand: 0,
     bank: 0,
     nf: new THREE.Vector3(-side, 0, 1).normalize(),
     snapA: [],
@@ -396,8 +415,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       gripPt.copy(knob).addScaledVector(u, -0.065);
       pole.set(sTop * 1, -0.35, -0.45);
       gripOn(top, gripPt, shaftDown, pole, grip);
-      // bottom hand slides down the shaft; at speed without the puck it lets go and swings
-      st.oneHand = damp(st.oneHand, !hasPuck && amt > 0.7 && w < 0.05 && fol < 0.05 && !back && !stop ? 1 : 0, 4, dt);
+      // bottom hand slides down the shaft (both hands always stay on the stick)
       let slide = 0.42 + 0.08 * w + 0.06 * fol;
       {
         // slide up the shaft if the fist can't reach that far down it
@@ -410,16 +428,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       }
       gripPt.copy(knob).addScaledVector(u, -slide);
       pole.set(sBot * 0.8, -0.6, -0.35);
-      if (st.oneHand < 0.99) gripOn(bot, gripPt, shaftDown, pole, grip);
-      else grip.copy(gripPt);
-      if (st.oneHand > 0.01) {
-        const sh = rig.pos('upperarm_' + bot);
-        const swing = Math.sin(ph) * (bot === 'L' ? 1 : -1);
-        v1.set(sh.x + sBot * (0.1 + 0.08 * swing), sh.y - 0.48 + 0.05 * Math.abs(swing), sh.z + 0.12 + 0.22 * swing);
-        grip.lerp(v1, st.oneHand);
-        rig.twoBone('upperarm_' + bot, 'forearm_' + bot, grip, pole, restPoleArm);
-        if (st.oneHand < 0.6) gripHand(bot, shaftDown);
-      }
+      gripOn(bot, gripPt, shaftDown, pole, grip);
 
       // ---- authored clips: celebration and falling down
       const clipW = Math.max(st.celebT, st.downT);

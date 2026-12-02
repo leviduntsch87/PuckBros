@@ -508,15 +508,15 @@ export class Skater {
 
 // Hit-sphere layout [lx, ly, lz, r] for standing and butterfly stances (same count).
 const STAND = [
-  [0, 0.75, 0.05, 0.3], [0, 1.12, 0.03, 0.27], [0, 1.47, 0.0, 0.16], [0, 0.45, 0.08, 0.22],
-  [0.2, 0.47, 0.12, 0.15], [0.2, 0.22, 0.14, 0.15], [0.23, 0.07, 0.16, 0.1],
-  [-0.2, 0.47, 0.12, 0.15], [-0.2, 0.22, 0.14, 0.15], [-0.23, 0.07, 0.16, 0.1],
+  [0, 0.72, 0.08, 0.3], [0, 1.07, 0.12, 0.28], [0, 1.4, 0.16, 0.16], [0, 0.45, 0.14, 0.22],
+  [0.19, 0.47, 0.2, 0.15], [0.21, 0.24, 0.14, 0.15], [0.25, 0.08, 0.1, 0.11],
+  [-0.19, 0.47, 0.2, 0.15], [-0.21, 0.24, 0.14, 0.15], [-0.25, 0.08, 0.1, 0.11],
   [0, 0.1, 0.24, 0.11],
 ];
 const FLY = [
-  [0, 0.62, 0.1, 0.32], [0, 0.95, 0.05, 0.27], [0, 1.26, 0.02, 0.16], [0, 0.35, 0.12, 0.24],
-  [0.3, 0.12, 0.15, 0.14], [0.55, 0.12, 0.08, 0.14], [0.8, 0.11, 0.0, 0.12],
-  [-0.3, 0.12, 0.15, 0.14], [-0.55, 0.12, 0.08, 0.14], [-0.8, 0.11, 0.0, 0.12],
+  [0, 0.6, 0.02, 0.32], [0, 0.93, 0.06, 0.27], [0, 1.24, 0.08, 0.16], [0, 0.32, 0.1, 0.24],
+  [0.24, 0.13, 0.14, 0.14], [0.44, 0.13, 0.1, 0.14], [0.64, 0.12, 0.06, 0.13],
+  [-0.24, 0.13, 0.14, 0.14], [-0.44, 0.13, 0.1, 0.14], [-0.64, 0.12, 0.06, 0.13],
   [0, 0.13, 0.2, 0.15],
 ];
 const GLOVE_BASE = { lx: 0.4, ly: 0.8, lz: 0.28 };
@@ -653,9 +653,22 @@ export class Goalie {
     let tz;
     let maxSpd = 3.3 * sk.move;
     if (this.controlled && !game.autoGoalie) {
+      // Goalie mode: the goalie stays square to the puck and moves on an arc round the
+      // middle of the goal line. Input across the arc shuffles post to post (or slides,
+      // in the butterfly); input along it steps out to challenge or backs in.
       const inp = this.input;
-      tx = this.x + inp.mx * 3;
-      tz = this.z + inp.mz * 3;
+      const ox = -s * (this.x - netX);
+      let ang = Math.atan2(this.z / 0.95, Math.max(0.05, ox));
+      let depth = Math.hypot(ox, this.z / 0.95);
+      const lat = inp.mx * s * Math.sin(ang) + inp.mz * Math.cos(ang);
+      const rad = -inp.mx * s * Math.cos(ang) + inp.mz * Math.sin(ang);
+      // aim ~0.6 m ahead along the arc; the speed limit below sets the pace
+      ang = clamp(ang + (lat * 0.6) / Math.max(depth, 0.45), -1.4, 1.4);
+      depth = clamp(depth + rad * 0.6, 0.3, 2.6);
+      // at the end of the arc, hug the post instead of drifting along the goal line
+      depth = Math.min(depth, (GOAL.HW + 0.4) / (0.95 * Math.max(0.2, Math.abs(Math.sin(ang)))));
+      tx = netX - s * Math.cos(ang) * depth;
+      tz = Math.sin(ang) * depth * 0.95;
       maxSpd = 3.8;
       if (inp.shoot) wantButterfly = true;
     } else {
@@ -706,9 +719,10 @@ export class Goalie {
 
     // face the puck, within limits
     const fa = Math.atan2(px - this.x, pz - this.z);
-    const lim = 1.2;
+    const human = this.controlled && !game.autoGoalie;
+    const lim = human ? 1.45 : 1.2;
     const rel = clamp(angleTo(this.baseFacing, fa), -lim, lim);
-    this.facing = rotateToward(this.facing, wrapAngle(this.baseFacing + rel), 6 * dt);
+    this.facing = rotateToward(this.facing, wrapAngle(this.baseFacing + rel), (human ? 10 : 6) * dt);
 
     // stance
     if (this.hasPuck()) wantButterfly = false;
@@ -755,7 +769,7 @@ export class Goalie {
     moveLimb(this.glove, GLOVE_BASE, gT);
     moveLimb(this.blocker, BLOCKER_BASE, bT);
     this.stick.lx = lerp(this.stick.lx, limbTarget && limbTarget.ly < 0.3 ? clamp(limbTarget.lx, -0.6, 0.6) : 0.05, Math.min(1, dt * 8));
-    this.stick.lz = 0.5;
+    this.stick.lz = 0.5 - 0.14 * this.butterfly;
 
     // ---- loose puck in the crease: cover it or play it
     if (free && !this.cooldown && puck.y < 0.3 && Math.hypot(puck.vx, puck.vz) < 3.5) {

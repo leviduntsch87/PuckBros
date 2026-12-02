@@ -1438,23 +1438,33 @@ def build(goalie=False):
         save_action(arm, 'Fall', fall, list(range(0, 25, 3)))
     else:
         def butterfly(f):
+            # b = 0: athletic ready stance (knees bent, sitting back, chest over the knees).
+            # b = 1: butterfly. Both knees drop together straight down under the hips,
+            # the shins flare out to the sides and the pads land with their faces to the
+            # shooter and their inside edges flat on the ice.
             P.reset()
             b = f / 24.0
-            arc = sin(b * pi) * 0.1
-            spine_pose(P, lerp(0.32, 0.1, b), hips_y=lerp(0.74, 0.44, b), hips_off=V(0, 0, lerp(-0.03, 0.03, b)))
+            e = ss(0.0, 1.0, b)          # hips and knees: an even drop
+            fl = ss(0.05, 0.9, b)        # pads flare as the knees come down
+            spine_pose(P, lerp(0.42, 0.12, e), hips_y=lerp(0.72, 0.5, e), hips_off=V(0, 0, lerp(-0.08, -0.04, e)))
+            l1 = (S['thigh_L'][1] - S['thigh_L'][0]).length
+            l2 = (S['shin_L'][1] - S['shin_L'][0]).length
             for s, n in ((1, 'L'), (-1, 'R')):
-                knee = V(s * lerp(0.2, 0.13, b), lerp(0.5, 0.11, b) + arc * 0.3, lerp(0.17, 0.33, b) + arc)
-                ank = V(s * lerp(0.24, 0.68, b), lerp(0.165, 0.1, b), lerp(0.02, 0.1, b))
+                knee = V(s * lerp(0.165, 0.12, e), lerp(0.42, 0.135, e), lerp(0.2, 0.1, e))
+                ank = V(s * lerp(0.27, 0.52, fl), lerp(0.165, 0.135, fl), lerp(-0.02, 0.02, fl))
                 hip = P.head('thigh_' + n)
-                kd = knee - (hip + ank) / 2
-                l1 = (S['thigh_' + n][1] - S['thigh_' + n][0]).length
-                l2 = (S['shin_' + n][1] - S['shin_' + n][0]).length
-                j, e = two_bone(hip, ank, l1, l2, kd)
-                P.aim('thigh_' + n, j - hip, kd, V(0, 0, 1))
-                P.aim('shin_' + n, e - j, V(0, lerp(0.0, 1.0, b), lerp(1.0, 0.25, b)), V(0, 0, 1))
-                P.orient('foot_' + n, yaw_roll(s * lerp(0.0, 1.2, b), -s * lerp(0.0, 1.1, b)))
-            arm_to(P, S, 'L', V(0.42, lerp(0.95, 0.62, b), 0.42), V(1, -0.5, -0.3))
-            arm_to(P, S, 'R', V(-0.4, lerp(0.85, 0.52, b), 0.42), V(-1, -0.5, -0.3))
+                kd = (knee - (hip + ank) / 2).normalized()
+                j, en = two_bone(hip, ank, l1, l2, kd)
+                P.aim('thigh_' + n, j - hip, V(0, 0, 1), V(0, 0, 1))
+                # pad face (front of the shin) stays toward the shooter all the way down
+                pole = V(0, 0.08 * e, 1)
+                P.aim('shin_' + n, en - j, pole, V(0, 0, 1))
+                # the skate turns with the shin, toes out a touch
+                h_, t_, _ = S['shin_' + n]
+                Rs = basis(en - j, pole) @ basis(t_ - h_, V(0, 0, 1)).transposed()
+                P.orient('foot_' + n, Rs @ yaw_roll(s * lerp(0.12, 0.3, fl)))
+            arm_to(P, S, 'L', V(0.42, lerp(0.85, 0.62, e), 0.42), V(1, -0.5, -0.3))
+            arm_to(P, S, 'R', V(-0.4, lerp(0.75, 0.52, e), 0.42), V(-1, -0.5, -0.3))
             stick_in_hand('R', V(0.2, -1, 0.35), 0.3)
             P.key(f)
         save_action(arm, 'Butterfly', butterfly, list(range(0, 25, 3)))

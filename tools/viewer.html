@@ -70,7 +70,7 @@ function frame(now) {
   if (pose === 'down') sk.state = 'down';
   sk.vz = speed; sk.anim.stride += (1.2 + speed * 0.95) * dt;
   sk.blade.lx = lx; sk.blade.lz = lz; sk.blade.ly = ly;
-  gk.butterfly = pose === 'butterfly' ? 0.5 + 0.5 * Math.sin(t * 1.5) : 0;
+  gk.butterfly = q.get('b') ? +q.get('b') : pose === 'butterfly' ? 0.5 + 0.5 * Math.sin(t * 1.5) : 0;
   model.update(sk, dt, t); goalie.update(gk, dt, t);
   const c = Math.cos(sk.facing), s = Math.sin(sk.facing);
   puck.position.set(sk.x + s * sk.blade.lz + c * sk.blade.lx, 0.019, sk.z + c * sk.blade.lz - s * sk.blade.lx);

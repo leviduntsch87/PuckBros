@@ -96,7 +96,7 @@ Keep the server window open while you play. If your computer asks whether to all
 | F | Pass toward the teammate you point at. Without the puck: poke check. |
 | E / Tab | Switch to the teammate nearest the puck (white ring) |
 | R | Cycle through every teammate, goalie included; a bot takes over the one you leave |
-| G | Control your goalie (Space = butterfly, F = pass, Q = freeze the puck) |
+| G | Control your goalie: he stays square to the puck and moves on an arc in front of the net (left/right = post to post, up/down = step out or back in). Space = butterfly, F = pass, Q = freeze the puck |
 | C | Camera: broadcast, behind the play, or overhead |
 | P / Esc | Pause |
 | M | Mute |
@@ -107,7 +107,7 @@ Gamepads are supported too.
 The skater and goalie are built in Blender by a Python script, `tools/blender/build_players.py`, and exported to `assets/models/skater.glb` and `goalie.glb`. Each model has:
 - A full kit: jersey with shoulder yoke, V-neck, striped hem and sleeves, crest and numbers; breezers; striped socks over shin guards; laced skates with holders and steel; gloves; a helmet with visor and chin strap, or a goalie mask with a cage, pads, blocker and trapper.
 - A 20-bone skeleton with smooth skin weights, plus a stick bone.
-- Clips authored in Blender: `Celebrate` and `Fall` for skaters, `Butterfly` for goalies.
+- Clips authored in Blender: `Celebrate` and `Fall` for skaters, `Butterfly` for goalies (from a bent-knee ready stance down to both pads flat on the ice, flared to the sides). Players are drawn life size on the regulation rink.
 
 **Team colours.** Every face of the kit stores a colour slot (primary, secondary, trim, skate black, and so on) in its UVs. The game paints the slots with the colours of whichever team is playing, so one model works for every team (`js/render/players.js`). Skin tone, hair and eye colour vary from player to player.
 
