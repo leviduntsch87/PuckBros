@@ -15,6 +15,7 @@ Then open http://localhost:8000. It also works as-is on GitHub Pages.
 ## Modes
 - **1 v 1, 2 v 2, 3 v 3**: each team also has a goalie. Play as Center, Wing, Forward, Defense, or **Goalie**. You can switch players (E) or take over your goalie (G) at any time.
 - **Shootout**: best of 3, then sudden death. You shoot when it's your team's turn and play goalie when it isn't.
+- **Training**: just you and the goalies, with no clock and endless pucks. Pick Shooter to practise shots (a new puck comes after each goal, save or miss) or Goalie to face a bot shooter. The scoreboard keeps goals, saves and shooting %.
 
 ## Online party (play with friends)
 1. Click **Online Party** in the main menu, type your name, and click **HOST PARTY**. The game mode, teams, period length, difficulty and rules come from the main menu, and you can still change the mode in the lobby.

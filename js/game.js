@@ -42,8 +42,10 @@ export class Game {
     this.settings = settings;
     this.hooks = hooks; // { message, sound, intermission, gameOver, replay }
     this.replay = new Replay(this);
-    this.replays = settings.replays !== false;
-    this.rules = { offside: settings.offside, icing: settings.icing, penalties: settings.penalties };
+    // training: one skater, both goalies, endless pucks
+    this.training = settings.mode === 'training';
+    this.replays = settings.replays !== false && !this.training;
+    this.rules = this.training ? { offside: false, icing: false, penalties: false } : { offside: settings.offside, icing: settings.icing, penalties: settings.penalties };
     this.diff = DIFFICULTY[settings.difficulty] || DIFFICULTY.normal;
     this.teams = [TEAMS[settings.home], TEAMS[settings.away]];
     this.time = 0;
@@ -69,7 +71,7 @@ export class Game {
     this.excitement = 0;
     this.online = !!settings.online;
 
-    const size = settings.mode === '1v1' ? 1 : settings.mode === '2v2' ? 2 : 3;
+    const size = settings.mode === '1v1' || settings.mode === 'training' ? 1 : settings.mode === '2v2' ? 2 : 3;
     this.teamSize = size;
     this.skaters = [];
     let usedNumbers = new Set();
@@ -170,7 +172,9 @@ export class Game {
   }
 
   start() {
-    if (this.settings.mode === 'shootout') {
+    if (this.training) {
+      this.startTraining();
+    } else if (this.settings.mode === 'shootout') {
       this.period = 5;
       this.startShootout();
     } else {
@@ -241,7 +245,7 @@ export class Game {
     this.setControlFor(h, mates[0]);
   }
   toggleGoalie(h = this.local) {
-    if (!h || this.state.startsWith('so_')) return;
+    if (!h || this.state.startsWith('so_') || this.training) return;
     if (h.entity && h.entity.isGoalie) {
       const sk =
         this.skaters.find((s) => s.team === h.team && s.canPlay() && !s.controlledBy && s.role === h.homePos) ||
@@ -262,6 +266,7 @@ export class Game {
 
   periodLabel() {
     if (this.replica) return this.label || 'P1';
+    if (this.training) return 'TRAINING';
     if (this.state.startsWith('so_') || this.period === 5) return this.settings.mode === 'shootout' ? 'SHOOTOUT' : 'SO';
     if (this.pendingPenaltyShot || this.penaltyShotActive) return 'PEN SHOT';
     return this.period <= 3 ? `P${this.period}` : 'OT';
@@ -396,6 +401,7 @@ export class Game {
   }
 
   whistle(reason, dot, sub = '') {
+    if (this.training) return this.trainingStop(reason === 'WHISTLE' ? 'SAVE!' : reason, sub);
     if (this.state !== 'play') return;
     this.state = 'whistle';
     this.stateT = 2.0;
@@ -498,6 +504,7 @@ export class Game {
   }
 
   goalScored(team) {
+    if (this.training) return this.trainingGoal();
     const puck = this.puck;
     this.state = 'goal';
     this.stateT = 4;
@@ -691,6 +698,93 @@ export class Game {
     this.setupFaceoff(scored ? { x: 0, z: 0 } : { x: -this.attackDir[1 - team] * DOTS.END_X, z: DOTS.Z });
   }
 
+  // ------------------------------------------------------------ training
+  // You shoot on a goalie (or, if you picked Goalie, a bot shoots on you). There is
+  // no clock and no other skaters; a fresh puck comes after every goal, save or miss.
+  startTraining() {
+    const me = this.local && this.local.entity;
+    const team = me && me.isGoalie ? 1 - me.team : this.userTeam;
+    const shooter = this.skaters.find((s) => s.team === team);
+    for (const s of this.skaters) {
+      if (s === shooter) continue;
+      s.state = 'bench';
+      s.visible = false;
+    }
+    this.train = { team, shooter, spot: 0, looseT: 0 };
+    this.message('TRAINING', me && me.isGoalie ? 'Stop the shooter! Unlimited pucks' : 'Shoot on the goalie — unlimited pucks', '#ffd54f', 2.4);
+    this.trainingReset();
+  }
+
+  trainingReset() {
+    const tr = this.train;
+    const sk = tr.shooter;
+    const a = this.attackDir[tr.team];
+    const spots = sk.controlled
+      ? [[14, 0], [12, -5.5], [12, 5.5], [8, -3], [8, 3], [19, -4], [19, 4], [16, 0]]
+      : [[2, 0], [4, -5], [4, 5], [8, 0]];
+    const [u, z] = sk.controlled ? spots[tr.spot++ % spots.length] : spots[(Math.random() * spots.length) | 0];
+    const x = a * u;
+    const netX = a * RINK.GOAL_X;
+    const facing = Math.atan2(netX - x, -z);
+    sk.state = 'skate';
+    sk.visible = true;
+    sk.teleport(x, z, facing);
+    sk.input = emptyInput();
+    sk.ai.plan = null;
+    sk.aimPt = null;
+    for (const g of this.goalies) {
+      g.active = true;
+      g.visible = true;
+      g.reset();
+      g.holdT = 0;
+    }
+    const puck = this.puck;
+    puck.reset(x + Math.sin(facing) * 0.7, z + Math.cos(facing) * 0.7, 0);
+    puck.sogCounted = false;
+    puck.passTarget = null;
+    puck.holder = sk;
+    puck.touch(sk);
+    tr.looseT = 0;
+    this.state = 'play';
+    this.prevPuckX = puck.x;
+  }
+
+  // a goal, save or miss: show it, then a new puck
+  trainingStop(text, sub, color = '#ffffff', wait = 1.3) {
+    if (this.state !== 'play') return;
+    const tr = this.train;
+    this.state = 'train_wait';
+    this.stateT = wait;
+    this.puck.holder = null;
+    this.score[1 - tr.team] = Math.max(0, this.shots[tr.team] - this.score[tr.team]);
+    this.message(text, sub, color, wait);
+  }
+
+  // shooting % when you shoot, save % when you're in net
+  trainingPct() {
+    const t = this.train.team;
+    const n = this.shots[t];
+    if (!n) return '';
+    const goals = Math.min(n, this.score[t]);
+    return this.goalies[1 - t].controlled ? `SV ${Math.round((100 * (n - goals)) / n)}%` : `SH ${Math.round((100 * goals) / n)}%`;
+  }
+
+  trainingGoal() {
+    const tr = this.train;
+    const puck = this.puck;
+    this.score[tr.team]++;
+    if (!puck.sogCounted) this.shots[tr.team]++;
+    puck.sogCounted = true;
+    tr.shooter.stats.g++;
+    this.sound('horn');
+    this.sound('goal', { team: tr.team });
+    this.excitement = 1;
+    const vsMe = this.goalies[1 - tr.team].controlled;
+    const n = this.score[tr.team];
+    const sub = `${n} goal${n === 1 ? '' : 's'}${vsMe ? ' allowed' : ''} on ${this.shots[tr.team]} shot${this.shots[tr.team] === 1 ? '' : 's'}`;
+    this.trainingStop(vsMe ? 'SCORED ON' : 'GOAL!', sub, vsMe ? '#ff8a80' : '#69f0ae', 1.8);
+  }
+
   // ------------------------------------------------------------ user input
   applyHumanInput(h, ui, basis) {
     if (!ui || !basis) return;
@@ -810,6 +904,9 @@ export class Game {
     } else if (this.state === 'so_wait' || this.state === 'so_result') {
       this.stateT -= dt;
       if (this.stateT <= 0) this.soNext();
+    } else if (this.state === 'train_wait') {
+      this.stateT -= dt;
+      if (this.stateT <= 0) this.trainingReset();
     } else if (this.state === 'so_ready') {
       this.stateT -= dt;
       if (this.stateT <= 0) {
@@ -826,7 +923,9 @@ export class Game {
     }
     const userActive = live || this.state === 'faceoff' || this.state === 'whistle' || this.state === 'goal';
     if (live) {
-      if (this.state === 'play') {
+      if (this.training) {
+        if (!this.train.shooter.controlled) shooterAI(this, this.train.shooter, dt);
+      } else if (this.state === 'play') {
         runTeamAI(this, 0, dt);
         runTeamAI(this, 1, dt);
       } else if (!this.so.shooter.controlled) {
@@ -850,10 +949,11 @@ export class Game {
     // goalie AI decisions with the puck
     for (const g of this.goalies) {
       if (!g.hasPuck() || g.controlled) continue;
-      if (this.state === 'so_attempt') {
+      if (this.state === 'so_attempt' || (this.training && g.holdT > 0.4)) {
         this.goalieFreeze(g);
         continue;
       }
+      if (this.training) continue;
       if (g.holdT > 0.6) {
         const threat = this.skaters.some((s) => s.team !== g.team && s.canPlay() && Math.hypot(s.x - g.x, s.z - g.z) < 5);
         const mates = this.skaters.some((s) => s.team === g.team && s.canPlay());
@@ -869,8 +969,17 @@ export class Game {
       this.physicsStep(STEP);
     }
 
+    // training: a puck nobody is playing gets replaced
+    if (this.training && this.state === 'play') {
+      const tr = this.train;
+      const puck = this.puck;
+      const loose = puck.holder !== tr.shooter;
+      tr.looseT = loose ? tr.looseT + dt : 0;
+      if (tr.looseT > (puck.speed < 1 ? 2.2 : 4)) this.trainingStop(puck.sogCounted ? 'SAVE!' : 'MISSED', puck.sogCounted ? 'Rebound cleared' : 'New puck coming');
+    }
+
     // clocks
-    if (this.state === 'play') {
+    if (this.state === 'play' && !this.training) {
       this.clock -= dt;
       for (const p of [...this.penalties]) {
         p.time -= dt;
@@ -1033,7 +1142,7 @@ export class Game {
         if (vn < 0) {
           s.vx -= 1.3 * vn * nx;
           s.vz -= 1.3 * vn * nz;
-          if (s.team !== g.team && -vn > 6 && this.state === 'play' && Math.random() < 0.3) {
+          if (s.team !== g.team && -vn > 6 && this.state === 'play' && !this.training && Math.random() < 0.3) {
             this.sound('hit', { power: -vn });
             this.callPenalty(s, 'Goaltender Interference', null);
           }
@@ -1471,7 +1580,7 @@ export class Game {
       score: this.score,
       shots: this.shots,
       period: this.periodLabel(),
-      clock: this.so ? '' : this.clockText(),
+      clock: this.training ? this.trainingPct() : this.so ? '' : this.clockText(),
       penalties: pp.map((list) => list.map((p) => ({ num: p.player.number, time: this.clockText(p.time), type: p.type }))),
       delayed: this.delayedPenalty ? this.teams[this.delayedPenalty.offender.team].short : null,
       so: this.so && !this.so.penalty ? this.so.results : null,

@@ -222,6 +222,7 @@ const POSITIONS = {
   '2v2': [['F', 'Forward'], ['D', 'Defense'], ['G', 'Goalie']],
   '3v3': [['C', 'Center'], ['W', 'Wing'], ['D', 'Defense'], ['G', 'Goalie']],
   shootout: [['C', 'Shooter 1'], ['W', 'Shooter 2'], ['D', 'Shooter 3']],
+  training: [['C', 'Shooter'], ['G', 'Goalie']],
 };
 function renderPositions() {
   const seg = $('posSeg');
@@ -240,7 +241,7 @@ function renderPositions() {
     };
     seg.appendChild(b);
   }
-  const so = settings.mode === 'shootout';
+  const so = settings.mode === 'shootout' || settings.mode === 'training';
   $('ruleOpts').classList.toggle('hidden', so);
   $('gameOpts').querySelector('div').classList.toggle('hidden', so);
 }
@@ -488,6 +489,8 @@ const plainFx = (e) => {
 function currentSettings() {
   return {
     ...settings,
+    // training is single player only; parties fall back to 3 v 3
+    mode: settings.mode === 'training' ? '3v3' : settings.mode,
     offside: $('rOffside').checked,
     icing: $('rIcing').checked,
     penalties: $('rPenalties').checked,
