@@ -645,7 +645,13 @@ $('pHostBtn').onclick = async () => {
     renderLobby();
   } catch (e) {
     party = null;
-    setStatus('pStatus', "Couldn't create a party (" + (e.type || e.message) + '). Try again in a moment.', true);
+    const why = e.type || e.message;
+    const msg = why === 'browser-incompatible'
+      ? "This browser can't play online. Try Chrome, Edge or Firefox."
+      : ['network', 'server-error', 'socket-error', 'socket-closed', 'timeout'].includes(why)
+        ? "Couldn't reach the online party server. Your Wi-Fi may block it (school Wi-Fi often does), or it's busy for a moment. Try again, or try another network."
+        : "Couldn't create a party. Try again in a moment.";
+    setStatus('pStatus', msg + ' (' + why + ')', true);
   }
 };
 $('pJoinBtn').onclick = async () => {

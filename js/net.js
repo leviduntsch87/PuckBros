@@ -81,11 +81,22 @@ export class Party {
           peer.on('connection', (conn) => this.onGuest(conn));
           resolve(code);
         });
+        // the matchmaking server sometimes drops the first try; retry a few times
+        const timer = setTimeout(() => {
+          if (this.peer || peer.destroyed) return;
+          peer.destroy();
+          if (attempt < 3) tryOpen(attempt + 1);
+          else reject(Object.assign(new Error('timeout'), { type: 'timeout' }));
+        }, 12000);
+        peer.on('open', () => clearTimeout(timer));
         peer.on('error', (e) => {
-          if (e.type === 'unavailable-id' && attempt < 4) {
+          const transient = ['network', 'server-error', 'socket-error', 'socket-closed', 'unavailable-id'].includes(e.type);
+          if (!this.peer && transient && attempt < 3) {
+            clearTimeout(timer);
             peer.destroy();
-            tryOpen(attempt + 1);
+            setTimeout(() => tryOpen(attempt + 1), 600 * (attempt + 1));
           } else if (!this.peer) {
+            clearTimeout(timer);
             peer.destroy();
             reject(e);
           } else this.h.error && this.h.error(e);
