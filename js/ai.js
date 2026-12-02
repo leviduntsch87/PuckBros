@@ -238,7 +238,7 @@ function carrierAI(game, sk, a, decide, diff, theirs, mine) {
   const dNet = Math.hypot(netX - sk.x, sk.z);
   const { dist: pressureDist } = nearestOpponent(game, sk);
 
-  if (sk.queuedShot) {
+  if (sk.queuedShot || sk.sweep) {
     steer(sk, sk.x + a * 3, sk.z * 0.8);
     return;
   }
@@ -343,7 +343,7 @@ export function shooterAI(game, sk, dt) {
     else steer(sk, sk.x + a * 2, sk.z);
     return;
   }
-  if (sk.queuedShot) {
+  if (sk.queuedShot || sk.sweep) {
     steer(sk, netX, sk.z * 0.6);
     return;
   }

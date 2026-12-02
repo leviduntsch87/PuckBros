@@ -43,6 +43,7 @@ export class Skater {
     this.downT = 0;
     this.passCD = 0;
     this.queuedShot = null;
+    this.sweep = null;
     this.stats = { g: 0, a: 0, sog: 0, pim: 0 };
     this.ai = { decideT: 0, target: null, plan: null };
   }
@@ -84,6 +85,7 @@ export class Skater {
     this.facing = facing;
     this.charge = 0;
     this.queuedShot = null;
+    this.sweep = null;
     this.pokeT = this.checkT = 0;
     this.anim.windup = 0;
     this.celebrate = false;
@@ -95,6 +97,7 @@ export class Skater {
     this.downT = time;
     this.charge = 0;
     this.queuedShot = null;
+    this.sweep = null;
     if (this.hasPuck()) {
       const p = this.game.puck;
       p.holder = null;
@@ -254,47 +257,80 @@ export class Skater {
 
   updateBlade(dt) {
     const hasPuck = this.hasPuck();
-    const t = this.game.time;
     let lx = this.side * 0.38;
     let lz = 0.86;
     let ly = 0.02;
+    let rate = 16;
+    this.anim.handle = (this.anim.handle || 0) * Math.exp(-dt * 6);
+    const w = this.anim.windup;
     if (hasPuck) {
-      // stickhandling: smooth side-to-side dribble. The phase is accumulated so
-      // changes in skating speed never make the puck jump.
+      // stickhandling: a clear forehand/backhand dribble across the body. The
+      // phase is accumulated so changes in skating speed never make the puck jump.
       const sp = Math.min(this.speed, 10);
-      this.anim.dangle = (this.anim.dangle || 0) + dt * (3.2 + sp * 0.22);
-      const amp = 0.13 * (1 - Math.min(1, sp / 14) * 0.4);
-      lx = this.side * 0.1 + Math.sin(this.anim.dangle) * amp;
-      lz = 0.84 + Math.sin(this.anim.dangle * 2) * 0.03;
+      const calm = 1 - w; // the dribble fades out while loading a shot
+      this.anim.dangle = (this.anim.dangle || 0) + dt * (5.2 + sp * 0.25) * calm;
+      const sn = Math.sin(this.anim.dangle);
+      const amp = 0.24 * (1 - Math.min(1, sp / 14) * 0.35) * calm;
+      lx = this.side * 0.12 + sn * amp;
+      lz = 0.8 + Math.cos(this.anim.dangle * 2) * 0.05 * calm;
+      this.anim.handle = sn * calm;
+      rate = 22;
+      // loading a shot: drag the puck back beside the back skate, blade on the ice
+      lx = lerp(lx, this.side * 0.62, w);
+      lz = lerp(lz, -0.02, w);
+    } else {
+      lx += this.side * w * 0.45;
+      lz -= w * 0.65;
+      ly += w * w * 0.55;
+    }
+    if (this.sweep) {
+      // release: whip the blade forward through the puck
+      const k = 1 - this.sweep.t / this.sweep.dur;
+      lx = lerp(this.side * 0.62, this.side * 0.2, k);
+      lz = lerp(-0.02, 1.0, k);
+      rate = 60;
     }
     if (this.pokeT > 0) {
       const k = Math.sin((this.pokeT / 0.32) * Math.PI);
       lz += k * 0.8;
       lx *= 1 - k * 0.6;
     }
-    const w = this.anim.windup;
-    lx += this.side * w * 0.45;
-    lz -= w * 0.65;
-    ly += w * w * 0.55;
     const f = this.anim.follow;
     lz += f * 0.45;
     ly += f * 0.5;
     lx -= this.side * f * 0.3;
-    const k = 1 - Math.exp(-dt * 16);
+    const k = 1 - Math.exp(-dt * rate);
     this.blade.lx = lerp(this.blade.lx, lx, k);
     this.blade.lz = lerp(this.blade.lz, lz, k);
     this.blade.ly = lerp(this.blade.ly, ly, k);
+  }
+
+  // start the forward sweep; the puck leaves the blade at the end of it
+  release(power, aim) {
+    if (this.sweep) return;
+    this.sweep = { t: 0.1, dur: 0.1, power, aim };
   }
 
   // ---------------------------------------------------------- actions
   actions(dt) {
     if (!this.canPlay()) {
       this.charge = 0;
+      this.sweep = null;
       this.anim.windup = Math.max(0, this.anim.windup - dt * 4);
       return;
     }
     const inp = this.input;
     const game = this.game;
+    if (this.sweep) {
+      this.sweep.t -= dt;
+      this.anim.windup = Math.max(0, this.anim.windup - dt * 8);
+      if (this.sweep.t <= 0 || !this.hasPuck()) {
+        const q = this.sweep;
+        this.sweep = null;
+        if (this.hasPuck()) this.shoot(q.power, q.aim);
+      }
+      return;
+    }
     if (this.hasPuck()) {
       if (this.queuedShot) {
         this.queuedShot.t -= dt;
@@ -302,7 +338,7 @@ export class Skater {
         if (this.queuedShot.t <= 0) {
           const q = this.queuedShot;
           this.queuedShot = null;
-          this.shoot(q.power, q.aim);
+          this.release(q.power, q.aim);
         }
       } else if (inp.shoot && game.canShoot()) {
         this.charge = Math.min(1, this.charge + dt / 0.85);
@@ -310,7 +346,7 @@ export class Skater {
       } else if (this.charge > 0) {
         const p = this.charge;
         this.charge = 0;
-        this.shoot(p, inp.aim);
+        this.release(p, inp.aim);
       } else {
         this.anim.windup = Math.max(0, this.anim.windup - dt * 5);
       }

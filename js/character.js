@@ -23,6 +23,30 @@ const SPHERE = new THREE.SphereGeometry(1, 18, 14);
 const CYL = new THREE.CylinderGeometry(1, 1, 1, 12);
 const BOX = new THREE.BoxGeometry(1, 1, 1);
 
+// Smooth body shapes turned on a lathe from an (radius, height) profile, so torsos
+// and pants taper like real bodies instead of looking like balls.
+function lathe(profile, seg = 20) {
+  return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), seg);
+}
+// Shell cap of a sphere (polar angle 0..theta), used for helmets.
+function cap(theta, seg = 22) {
+  return new THREE.SphereGeometry(1, seg, 14, 0, Math.PI * 2, 0, theta);
+}
+// A curved patch wrapped around an elliptical body (numbers, visor).
+function wrapPatch(mat, r, h, center, arc, zScale) {
+  const g = new THREE.CylinderGeometry(r, r, h, 12, 1, true, center - arc / 2, arc);
+  const m = new THREE.Mesh(g, mat);
+  m.scale.z = zScale;
+  return m;
+}
+// Horizontal arc (torus slice) centred on the front of the head.
+function frontArc(r, tube, arc, mat) {
+  const g = new THREE.TorusGeometry(r, tube, 6, 20, arc);
+  g.rotateX(Math.PI / 2);
+  g.rotateY(arc / 2 - Math.PI / 2);
+  return new THREE.Mesh(g, mat);
+}
+
 function part(geo, mat, sx, sy, sz, outline = 1.07) {
   const m = new THREE.Mesh(geo, mat);
   m.scale.set(sx, sy, sz);
@@ -83,11 +107,12 @@ const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 function buildHead(team, goalie) {
   const head = new THREE.Group();
   const skin = toon(team.skin);
+  const eyeW = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const eyeB = new THREE.MeshBasicMaterial({ color: 0x111111 });
+  if (!goalie) {
   const face = part(SPHERE, skin, 0.19, 0.19, 0.19);
   face.position.set(0, -0.02, 0.05);
   head.add(face);
-  const eyeW = new THREE.MeshBasicMaterial({ color: 0xffffff });
-  const eyeB = new THREE.MeshBasicMaterial({ color: 0x111111 });
   for (const s of [-1, 1]) {
     const e = new THREE.Mesh(SPHERE, eyeW);
     e.scale.set(0.055, 0.065, 0.04);
@@ -107,69 +132,149 @@ function buildHead(team, goalie) {
   nose.scale.set(0.035, 0.035, 0.04);
   nose.position.set(0, -0.05, 0.24);
   head.add(nose);
+  }
   if (goalie) {
-    const mask = part(SPHERE, toon(0xf5f5f5), 0.235, 0.24, 0.245);
-    mask.position.set(0, 0.02, -0.02);
-    head.add(mask);
-    const paint = part(SPHERE, toon(team.primary), 0.237, 0.12, 0.2, 0);
-    paint.position.set(0, 0.12, -0.04);
-    head.add(paint);
-    const cageMat = new THREE.MeshBasicMaterial({ color: 0x333333 });
-    for (let i = -2; i <= 2; i++) {
-      const bar = new THREE.Mesh(BOX, cageMat);
-      bar.scale.set(0.012, 0.22, 0.012);
-      bar.position.set(i * 0.05, -0.02, 0.265 - Math.abs(i) * 0.015);
-      head.add(bar);
+    // Classic white goalie mask: tall shell tapering to a long chin, vent grooves
+    // on the crown, ear tabs, two cage bolts, a dark eye opening and a silver cage.
+    const white = toon(0xf7f8fa);
+    const shade = toon(0xe3e7ec);
+    const groove = toon(0xd2d8df);
+    const shell = part(SPHERE, white, 0.21, 0.25, 0.22);
+    shell.position.set(0, 0.05, -0.01);
+    head.add(shell);
+    const jaw = part(SPHERE, shade, 0.155, 0.17, 0.16);
+    jaw.position.set(0, -0.12, 0.05);
+    head.add(jaw);
+    const chin = part(SPHERE, shade, 0.09, 0.12, 0.1);
+    chin.position.set(0, -0.24, 0.1);
+    head.add(chin);
+    // crown vents: a centre groove flanked by two angled ones
+    for (const [x, rz] of [[0, 0], [-0.065, 0.35], [0.065, -0.35]]) {
+      const v = new THREE.Mesh(BOX, groove);
+      v.scale.set(0.02, 0.07, 0.012);
+      v.position.set(x * 0.9, 0.225, 0.135);
+      v.rotation.set(-0.95, 0, rz);
+      head.add(v);
     }
-    for (const y of [-0.08, 0.04]) {
-      const bar = new THREE.Mesh(BOX, cageMat);
-      bar.scale.set(0.22, 0.012, 0.012);
-      bar.position.set(0, y, 0.262);
-      head.add(bar);
-    }
-  } else {
-    const shellM = toon(team.primary);
-    const helmet = part(SPHERE, shellM, 0.228, 0.2, 0.24);
-    helmet.position.set(0, 0.07, -0.03);
-    head.add(helmet);
-    // raised centre ridge + vents
-    const ridge = part(BOX, shellM, 0.06, 0.05, 0.36, 1.05);
-    ridge.position.set(0, 0.25, -0.04);
-    head.add(ridge);
-    const ventM = toon(0x111111);
-    for (const vz of [-0.12, 0.0, 0.1]) {
-      for (const s of [-1, 1]) {
-        const vent = new THREE.Mesh(BOX, ventM);
-        vent.scale.set(0.025, 0.015, 0.06);
-        vent.position.set(s * 0.08, 0.255 - Math.abs(vz) * 0.25, vz - 0.03);
-        head.add(vent);
+    // ear tabs down each side
+    for (const sd of [-1, 1]) {
+      for (const [y, h] of [[0.06, 0.07], [-0.04, 0.07]]) {
+        const tab = part(SPHERE, shade, 0.018, h * 0.42, 0.045, 1.04);
+        tab.position.set(sd * 0.2, y, 0.07);
+        head.add(tab);
       }
     }
-    // ear guards & chin strap
+    // dark eye opening, wrapped onto the front of the shell
+    const holeM = new THREE.MeshBasicMaterial({ color: 0x173338 });
+    const hole = wrapPatch(holeM, 0.205, 0.15, 0, 1.25, 1.06);
+    hole.position.set(0, 0.0, -0.01);
+    head.add(hole);
+    const holeLow = wrapPatch(new THREE.MeshBasicMaterial({ color: 0x24484d }), 0.206, 0.05, 0, 1.25, 1.06);
+    holeLow.position.set(0, -0.045, -0.01);
+    head.add(holeLow);
+    for (const sd of [-1, 1]) {
+      const e = new THREE.Mesh(SPHERE, eyeW);
+      e.scale.set(0.04, 0.045, 0.02);
+      e.position.set(sd * 0.06, 0.015, 0.205);
+      head.add(e);
+      const pp = new THREE.Mesh(SPHERE, eyeB);
+      pp.scale.set(0.022, 0.027, 0.012);
+      pp.position.set(sd * 0.06, 0.015, 0.222);
+      head.add(pp);
+    }
+    // bolts holding the cage
+    const metal = toon(0xaab3bd);
+    for (const sd of [-1, 1]) {
+      const bolt = new THREE.Mesh(SPHERE, metal);
+      bolt.scale.setScalar(0.017);
+      bolt.position.set(sd * 0.06, 0.115, 0.205);
+      head.add(bolt);
+    }
+    // silver cage: top rail with a bracket, oval bars round the opening,
+    // a centre post and a lower rail that wraps the chin
+    const cage = toon(0xb9c2cb);
+    for (const [y, r, arc] of [[0.09, 0.235, 1.7], [-0.095, 0.235, 1.55]]) {
+      const bar = frontArc(r, 0.008, arc, cage);
+      bar.position.set(0, y, -0.01);
+      head.add(bar);
+    }
+    // the big oval round the eye opening and a smaller curve under it
+    for (const [y, rx, ry] of [[0.0, 0.13, 0.075], [-0.04, 0.085, 0.04]]) {
+      const oval = new THREE.Mesh(new THREE.TorusGeometry(1, 0.008 / rx, 6, 36), cage);
+      oval.scale.set(rx, ry, rx);
+      oval.position.set(0, y, 0.245);
+      oval.rotation.x = -0.1;
+      head.add(oval);
+    }
+    const bracket = frontArc(0.24, 0.007, 0.5, cage);
+    bracket.position.set(0, 0.075, -0.01);
+    head.add(bracket);
+    const post = new THREE.Mesh(CYL, cage);
+    post.scale.set(0.008, 0.2, 0.008);
+    post.position.set(0, 0.0, 0.25);
+    head.add(post);
+    for (const sd of [-1, 1]) {
+      for (const [x, z] of [[0.13, 0.205], [0.2, 0.11]]) {
+        const side = new THREE.Mesh(CYL, cage);
+        side.scale.set(0.008, 0.19, 0.008);
+        side.position.set(sd * x, 0.0, z);
+        head.add(side);
+      }
+    }
+    // backplate
+    const back = part(SPHERE, white, 0.16, 0.19, 0.07);
+    back.position.set(0, 0.05, -0.235);
+    head.add(back);
+  } else {
+    // Modern skater helmet: a fitted shell that sits just above the brows at the
+    // front and drops low over the back of the head, with ear guards, a chin
+    // strap and a curved half visor.
+    const shellM = toon(team.primary);
+    shellM.side = THREE.DoubleSide;
+    const shell = part(cap(Math.PI * 0.6), shellM, 0.212, 0.205, 0.235);
+    shell.position.set(0, 0.035, -0.01);
+    shell.rotation.x = -0.6;
+    head.add(shell);
+    // low centre ridge and a few vent slots
+    const ventM = toon(0x16161a);
+    for (const [vx, vz] of [[0.09, 0.06], [-0.09, 0.06], [0.1, -0.07], [-0.1, -0.07]]) {
+      const vent = new THREE.Mesh(BOX, ventM);
+      vent.scale.set(0.012, 0.01, 0.045);
+      vent.position.set(vx, 0.215, vz);
+      vent.rotation.z = -Math.sign(vx) * 0.45;
+      head.add(vent);
+    }
+    // front lip of the shell
+    const lip = frontArc(0.218, 0.014, 2.2, shellM);
+    lip.position.set(0, 0.105, -0.01);
+    lip.scale.z = 1.08;
+    head.add(lip);
+    // ear guards, strap and chin cup
     const blackM = toon(0x1b1b1f);
-    for (const s of [-1, 1]) {
-      const ear = part(SPHERE, blackM, 0.035, 0.07, 0.06);
-      ear.position.set(s * 0.215, -0.02, 0.03);
+    for (const sd of [-1, 1]) {
+      const ear = part(SPHERE, blackM, 0.028, 0.065, 0.06);
+      ear.position.set(sd * 0.205, -0.03, 0.04);
       head.add(ear);
       const strap = new THREE.Mesh(BOX, blackM);
-      strap.scale.set(0.015, 0.16, 0.025);
-      strap.position.set(s * 0.15, -0.14, 0.11);
-      strap.rotation.z = s * 0.35;
+      strap.scale.set(0.012, 0.15, 0.02);
+      strap.position.set(sd * 0.15, -0.14, 0.12);
+      strap.rotation.z = sd * 0.4;
       head.add(strap);
     }
-    const chin = part(SPHERE, blackM, 0.06, 0.035, 0.045);
-    chin.position.set(0, -0.2, 0.17);
-    head.add(chin);
-    // half visor with a frame
-    const visor = new THREE.Mesh(BOX, new THREE.MeshBasicMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.35 }));
-    visor.scale.set(0.34, 0.09, 0.04);
-    visor.position.set(0, 0.06, 0.215);
-    visor.rotation.x = 0.15;
+    const chinCup = part(SPHERE, blackM, 0.05, 0.03, 0.04);
+    chinCup.position.set(0, -0.2, 0.17);
+    head.add(chinCup);
+    // curved half visor hanging under the front lip
+    const visor = wrapPatch(new THREE.MeshBasicMaterial({ color: 0xa8dcff, transparent: true, opacity: 0.3, side: THREE.DoubleSide }), 0.235, 0.1, 0, 2.3, 1.07);
+    visor.position.set(0, 0.05, -0.005);
     head.add(visor);
-    const vFrame = new THREE.Mesh(BOX, toon(0x2b2b2b));
-    vFrame.scale.set(0.35, 0.018, 0.045);
-    vFrame.position.set(0, 0.11, 0.21);
-    head.add(vFrame);
+    const vClip = part(CYL, toon(0x2b2b2b), 0.02, 0.012, 0.02, 0);
+    for (const sd of [-1, 1]) {
+      const c = vClip.clone();
+      c.rotation.z = Math.PI / 2;
+      c.position.set(sd * 0.215, 0.06, 0.1);
+      head.add(c);
+    }
   }
   return head;
 }
@@ -186,61 +291,54 @@ export function createSkaterModel(team, number, leftShot) {
 
   const pelvis = new THREE.Group();
   root.add(pelvis);
-  // padded breezers with side stripes and hip pads
-  const pants = part(SPHERE, pantsM, 0.25, 0.22, 0.2);
-  pants.position.y = -0.01;
+  // breezers: tapered shorts, a little wider at the hem, side stripes
+  const pants = part(lathe([[0.001, 0.16], [0.235, 0.16], [0.24, 0.06], [0.255, -0.08], [0.26, -0.16], [0.23, -0.21], [0.001, -0.21]]), pantsM, 1, 1, 0.8);
+  pants.position.y = 0.0;
   pelvis.add(pants);
   for (const s of [-1, 1]) {
-    const hipPad = part(SPHERE, pantsM, 0.045, 0.12, 0.1);
-    hipPad.position.set(s * 0.22, -0.03, 0);
-    pelvis.add(hipPad);
-    const pStripe = part(BOX, trimM, 0.02, 0.32, 0.07, 0);
-    pStripe.position.set(s * 0.25, -0.06, 0);
+    const pStripe = part(BOX, trimM, 0.015, 0.3, 0.06, 0);
+    pStripe.position.set(s * 0.255, -0.05, 0);
     pelvis.add(pStripe);
   }
-  const belt = part(CYL, pantsM, 0.255, 0.05, 0.205, 0);
-  belt.position.y = 0.17;
+  const belt = part(CYL, pantsM, 0.24, 0.05, 0.195, 0);
+  belt.position.y = 0.16;
   pelvis.add(belt);
-  // jersey over a light chest protector
-  const torso = part(SPHERE, jersey, 0.29, 0.4, 0.23);
-  torso.position.y = 0.42;
+  // jersey: narrow at the waist, broadening into the chest and shoulders
+  const torso = part(lathe([[0.001, -0.3], [0.245, -0.3], [0.238, -0.18], [0.232, -0.06], [0.25, 0.06], [0.27, 0.17], [0.265, 0.24], [0.215, 0.29], [0.12, 0.315], [0.001, 0.32]]), jersey, 1, 1, 0.76);
+  torso.position.y = 0.44;
   pelvis.add(torso);
-  const chestPad = part(SPHERE, jersey, 0.22, 0.16, 0.17);
-  chestPad.position.set(0, 0.55, 0.04);
-  pelvis.add(chestPad);
   // collar
-  const collar = part(CYL, trimM, 0.11, 0.05, 0.095, 1.1);
-  collar.position.set(0, 0.8, 0.01);
+  const collar = part(CYL, trimM, 0.1, 0.05, 0.085, 1.1);
+  collar.position.set(0, 0.77, 0.0);
   pelvis.add(collar);
   const vneck = new THREE.Mesh(BOX, pantsM);
-  vneck.scale.set(0.08, 0.08, 0.02);
-  vneck.position.set(0, 0.74, 0.17);
+  vneck.scale.set(0.07, 0.07, 0.02);
+  vneck.position.set(0, 0.72, 0.12);
   vneck.rotation.z = Math.PI / 4;
   pelvis.add(vneck);
-  const stripe = part(CYL, trimM, 0.272, 0.07, 0.215, 0);
-  stripe.position.y = 0.17;
+  const stripe = part(CYL, trimM, 0.25, 0.06, 0.192, 0);
+  stripe.position.y = 0.24;
   pelvis.add(stripe);
-  const stripe2 = part(CYL, pantsM, 0.262, 0.05, 0.207, 0);
-  stripe2.position.y = 0.11;
+  const stripe2 = part(CYL, pantsM, 0.248, 0.04, 0.19, 0);
+  stripe2.position.y = 0.19;
   pelvis.add(stripe2);
   // shoulder caps with yoke stripe
   for (const s of [-1, 1]) {
-    const sh = part(SPHERE, jersey, 0.115, 0.1, 0.125);
-    sh.position.set(s * 0.23, 0.63, 0);
-    sh.rotation.z = s * -0.3;
+    const sh = part(SPHERE, jersey, 0.1, 0.075, 0.105);
+    sh.position.set(s * 0.235, 0.645, 0);
+    sh.rotation.z = s * -0.35;
     pelvis.add(sh);
-    const yoke = part(SPHERE, trimM, 0.118, 0.03, 0.128, 0);
-    yoke.position.set(s * 0.23, 0.595, 0);
-    yoke.rotation.z = s * -0.3;
+    const yoke = part(SPHERE, trimM, 0.102, 0.022, 0.107, 0);
+    yoke.position.set(s * 0.235, 0.618, 0);
+    yoke.rotation.z = s * -0.35;
     pelvis.add(yoke);
   }
   const numMat = new THREE.MeshBasicMaterial({ map: numberTexture(number, hex(team.trim), hex(team.secondary)), transparent: true });
-  const numBack = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), numMat);
-  numBack.position.set(0, 0.45, -0.232);
-  numBack.rotation.y = Math.PI;
+  const numBack = wrapPatch(numMat, 0.262, 0.26, Math.PI, 1.25, 0.77);
+  numBack.position.y = 0.5;
   pelvis.add(numBack);
-  const numFront = new THREE.Mesh(new THREE.PlaneGeometry(0.2, 0.2), numMat);
-  numFront.position.set(0, 0.5, 0.228);
+  const numFront = wrapPatch(numMat, 0.268, 0.17, 0, 0.75, 0.77);
+  numFront.position.y = 0.53;
   pelvis.add(numFront);
 
   const head = buildHead(team, false);
@@ -479,44 +577,39 @@ export function createGoalieModel(team) {
 
   const pelvis = new THREE.Group();
   root.add(pelvis);
-  const pants = part(SPHERE, pantsM, 0.33, 0.25, 0.27);
+  const pants = part(lathe([[0.001, 0.2], [0.3, 0.2], [0.315, 0.06], [0.335, -0.1], [0.32, -0.2], [0.001, -0.22]]), pantsM, 1, 1, 0.82);
   pelvis.add(pants);
-  for (const s of [-1, 1]) {
-    const hp = part(SPHERE, pantsM, 0.12, 0.17, 0.17);
-    hp.position.set(s * 0.29, -0.04, 0);
-    pelvis.add(hp);
-  }
-  const torso = part(SPHERE, jersey, 0.38, 0.44, 0.29);
-  torso.position.set(0, 0.42, 0.03);
+  // jersey over a squared-off chest protector
+  const torso = part(lathe([[0.001, -0.38], [0.315, -0.38], [0.31, -0.2], [0.315, -0.02], [0.34, 0.14], [0.35, 0.25], [0.3, 0.35], [0.16, 0.4], [0.001, 0.41]]), jersey, 1, 1, 0.8);
+  torso.position.set(0, 0.44, 0.03);
   pelvis.add(torso);
-  const stripe = part(CYL, toon(team.trim), 0.38, 0.07, 0.29, 0);
-  stripe.position.y = 0.18;
+  const stripe = part(CYL, toon(team.trim), 0.318, 0.07, 0.258, 0);
+  stripe.position.set(0, 0.18, 0.03);
   pelvis.add(stripe);
-  const belly = part(SPHERE, jersey, 0.31, 0.22, 0.26);
-  belly.position.set(0, 0.18, 0.08);
-  pelvis.add(belly);
-  const gcollar = part(CYL, toon(team.trim), 0.15, 0.06, 0.13, 1.1);
-  gcollar.position.set(0, 0.84, 0.01);
+  const gcollar = part(CYL, toon(team.trim), 0.14, 0.06, 0.12, 1.1);
+  gcollar.position.set(0, 0.84, 0.03);
   pelvis.add(gcollar);
-  const neckGuard = part(SPHERE, padM, 0.09, 0.06, 0.04);
+  const neckGuard = part(SPHERE, padM, 0.08, 0.055, 0.03);
   neckGuard.position.set(0, 0.76, 0.24);
   pelvis.add(neckGuard);
   for (const s of [-1, 1]) {
     // stacked shoulder floaters
-    const sh = part(SPHERE, jersey, 0.19, 0.15, 0.19);
-    sh.position.set(s * 0.3, 0.64, 0.02);
+    const sh = part(SPHERE, jersey, 0.16, 0.11, 0.16);
+    sh.position.set(s * 0.3, 0.68, 0.03);
+    sh.rotation.z = s * -0.3;
     pelvis.add(sh);
-    const sh2 = part(SPHERE, jersey, 0.16, 0.1, 0.17);
-    sh2.position.set(s * 0.34, 0.55, 0.02);
+    const sh2 = part(SPHERE, jersey, 0.13, 0.08, 0.14);
+    sh2.position.set(s * 0.35, 0.58, 0.03);
+    sh2.rotation.z = s * -0.45;
     pelvis.add(sh2);
-    const shStripe = part(SPHERE, toon(team.trim), 0.165, 0.03, 0.175, 0);
-    shStripe.position.set(s * 0.34, 0.53, 0.02);
+    const shStripe = part(SPHERE, toon(team.trim), 0.135, 0.022, 0.145, 0);
+    shStripe.position.set(s * 0.355, 0.56, 0.03);
+    shStripe.rotation.z = s * -0.45;
     pelvis.add(shStripe);
   }
   const numMat = new THREE.MeshBasicMaterial({ map: numberTexture(1, hex(team.trim), hex(team.secondary)), transparent: true });
-  const num = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.4), numMat);
-  num.position.set(0, 0.45, -0.29);
-  num.rotation.y = Math.PI;
+  const num = wrapPatch(numMat, 0.336, 0.34, Math.PI, 1.2, 0.81);
+  num.position.set(0, 0.47, 0.03);
   pelvis.add(num);
   const head = buildHead(team, true);
   pelvis.add(head);
