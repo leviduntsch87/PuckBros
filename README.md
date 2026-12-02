@@ -28,7 +28,7 @@ Then open http://localhost:8000. It also works as-is on GitHub Pages.
 - Tick **🔒 Lock party** to stop anyone new from joining.
 - As host, you can **Kick** any player from the lobby.
 
-How it works: the host's browser runs the game and streams it to everyone else, peer-to-peer over WebRTC (PeerJS). There's no game server, so it works from GitHub Pages. The public game list is kept by one of the players' browsers, and another browser takes over automatically if that player leaves. If the host leaves, the party ends. If a guest leaves, a bot takes over their player. Some strict school or office networks block peer-to-peer connections. If joining keeps failing, try a different network.
+How it works: the host's browser runs the game and streams it to everyone else over a direct peer-to-peer WebRTC connection. To find each other, players send short "here's how to reach me" messages through several free public MQTT message servers at the same time (EMQX, HiveMQ, Mosquitto, Eclipse), so it keeps working when one of them is down. The free PeerJS server is a backup on top of that. Hosts announce public parties on the same message servers. There's no game server to run, so it all works from GitHub Pages. If the host leaves, the party ends. If a guest leaves, a bot takes over their player. Some strict school or office networks block peer-to-peer connections. If joining keeps failing there, try another network or the local network party below.
 
 ## Local network party (same Wi-Fi, no internet needed)
 One computer runs a tiny party server, and everyone on the same Wi-Fi plays through it with a party code.

@@ -4,7 +4,7 @@ import { buildRink, roundedRectPoints } from './rink.js';
 import { Game } from './game.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
-import { Party, Directory, detectLan, lanInfo } from './net.js';
+import { Party, Directory, detectLan, lanInfo, warmUp } from './net.js';
 
 // ------------------------------------------------------------------ renderer & scene
 const canvas = document.getElementById('view');
@@ -624,6 +624,7 @@ function backToLobby() {
 }
 
 $('partyBtn').onclick = () => {
+  warmUp();
   audio.init();
   showPartyPanel('entry');
   setStatus('pStatus', '');
@@ -875,6 +876,7 @@ function updateNameTags() {
   const code = new URLSearchParams(location.search).get('party');
   if (code) {
     $('pCodeIn').value = code.toUpperCase().slice(0, 5);
+    detectLan().then(() => warmUp());
     showPartyPanel('entry');
     setStatus('pStatus', 'Enter your name and press JOIN.');
   }

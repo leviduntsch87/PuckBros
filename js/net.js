@@ -2,6 +2,8 @@
 // game and streams it to everyone else. Guests only send their controller input.
 // Empty spots on both teams are played by bots.
 
+import { RELAY_HOST, installRelay, warmRelay, LIST_TOPIC, relaySubscribe, relayUnsubscribe, relayPublish, relayConnected } from './relay.js';
+
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ID_PREFIX = 'puckbros-party-';
 
@@ -22,21 +24,49 @@ export async function detectLan() {
   return lanInfo;
 }
 
-function peerOptions() {
-  // ?peerhost=localhost&peerport=9000 lets you point at your own PeerJS server
+// Connection helpers (STUN) that let two homes find a direct route to each other.
+const ICE = {
+  iceServers: [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
+  ],
+  sdpSemantics: 'unified-plan',
+};
+
+// How players find each other ("signalling"):
+//   'relay' - several free public MQTT brokers at once (see relay.js), the default
+//   'cloud' - the free PeerJS server, used as a backup
+//   'lan'   - lan-server.js on the local network
+function peerOptions(mode) {
   const q = new URLSearchParams(location.search);
-  const host = q.get('peerhost');
   const debug = Number(q.get('peerdebug') || 0);
-  if (!host && lanInfo) {
-    // local network: signalling through lan-server.js. The default STUN servers
-    // stay on (harmless without internet) to help routers that hide local addresses.
-    return { host: location.hostname, port: Number(location.port || 80), path: lanInfo.path || '/peerjs/', secure: false, debug };
+  const lanTest = q.get('peerlan') === '1'; // same-machine testing: no STUN/TURN
+  const config = lanTest ? { iceServers: [] } : ICE;
+  if (mode === 'lan') {
+    // local network: signalling through lan-server.js. STUN stays on (harmless
+    // without internet) to help routers that hide local addresses.
+    return { host: location.hostname, port: Number(location.port || 80), path: (lanInfo && lanInfo.path) || '/peerjs/', secure: false, debug, config };
   }
-  if (!host) return { debug };
-  const opts = { host, port: Number(q.get('peerport') || 9000), path: q.get('peerpath') || '/', secure: q.get('peersecure') === '1', debug };
-  // ?peerlan=1: no STUN/TURN (same-machine / LAN testing)
-  if (q.get('peerlan') === '1') opts.config = { iceServers: [] };
-  return opts;
+  if (mode === 'relay') {
+    installRelay();
+    return { host: RELAY_HOST, port: 443, path: '/', secure: true, key: 'peerjs', debug, config };
+  }
+  // ?peerhost=localhost&peerport=9000 points the backup at your own PeerJS server
+  const host = q.get('peerhost');
+  if (!host) return { debug, config };
+  return { host, port: Number(q.get('peerport') || 9000), path: q.get('peerpath') || '/', secure: q.get('peersecure') === '1', debug, config };
+}
+
+// If the brokers were unreachable a moment ago, go straight to the backup for a while.
+let relayDownUntil = 0;
+const relayFailed = () => (relayDownUntil = Date.now() + 60000);
+const modes = () => (lanInfo ? ['lan'] : Date.now() < relayDownUntil ? ['cloud', 'relay'] : ['relay', 'cloud']);
+const randomId = () => 'puckbros-p-' + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 8);
+const NET_ERRORS = ['network', 'server-error', 'socket-error', 'socket-closed', 'timeout'];
+
+export function warmUp() {
+  if (!lanInfo) warmRelay();
 }
 
 export function makeCode() {
@@ -67,46 +97,76 @@ export class Party {
   }
 
   // ---------------------------------------------------------------- host
-  host(name) {
+  async host(name) {
+    let last;
+    for (const mode of modes()) {
+      try {
+        const code = await this.hostOn(mode, name);
+        // also listen on the backup server, so friends whose network blocks the
+        // brokers can still reach this party
+        if (mode === 'relay') this.listenBackup(code);
+        return code;
+      } catch (e) {
+        last = e;
+      }
+    }
+    throw last;
+  }
+
+  hostOn(mode, name) {
     return new Promise((resolve, reject) => {
       const tryOpen = (attempt) => {
         const code = makeCode();
-        const peer = new window.Peer(ID_PREFIX + code.toLowerCase(), peerOptions());
+        const peer = new window.Peer(ID_PREFIX + code.toLowerCase(), peerOptions(mode));
+        // the server sometimes drops the first try; retry a few times
+        const timer = setTimeout(() => {
+          if (this.peer || peer.destroyed) return;
+          peer.destroy();
+          if (attempt < 1) tryOpen(attempt + 1);
+          else reject(Object.assign(new Error('timeout'), { type: 'timeout' }));
+        }, 12000);
         peer.on('open', () => {
+          clearTimeout(timer);
           this.peer = peer;
           this.isHost = true;
           this.code = code;
           this.myId = 'host';
+          this.mode = mode;
           this.members = [{ id: 'host', name, team: 0, pos: null, host: true }];
           peer.on('connection', (conn) => this.onGuest(conn));
           resolve(code);
         });
-        // the matchmaking server sometimes drops the first try; retry a few times
-        const timer = setTimeout(() => {
-          if (this.peer || peer.destroyed) return;
-          peer.destroy();
-          if (attempt < 3) tryOpen(attempt + 1);
-          else reject(Object.assign(new Error('timeout'), { type: 'timeout' }));
-        }, 12000);
-        peer.on('open', () => clearTimeout(timer));
         peer.on('error', (e) => {
-          const transient = ['network', 'server-error', 'socket-error', 'socket-closed', 'unavailable-id'].includes(e.type);
-          if (!this.peer && transient && attempt < 3) {
+          if (!this.peer && mode === 'relay' && NET_ERRORS.includes(e.type)) relayFailed();
+          if (!this.peer && (e.type === 'unavailable-id' || (NET_ERRORS.includes(e.type) && attempt < 1 && mode !== 'relay'))) {
             clearTimeout(timer);
             peer.destroy();
-            setTimeout(() => tryOpen(attempt + 1), 600 * (attempt + 1));
+            setTimeout(() => tryOpen(attempt + 1), 400);
           } else if (!this.peer) {
             clearTimeout(timer);
             peer.destroy();
             reject(e);
-          } else this.h.error && this.h.error(e);
+          } else if (this.peer === peer) this.h.error && this.h.error(e);
         });
         peer.on('disconnected', () => {
           // lost the signalling server; existing game connections keep working
-          if (this.peer && !this.peer.destroyed) this.peer.reconnect();
+          if (this.peer === peer && !peer.destroyed) peer.reconnect();
         });
       };
       tryOpen(0);
+    });
+  }
+
+  listenBackup(code) {
+    const p = new window.Peer(ID_PREFIX + code.toLowerCase(), peerOptions('cloud'));
+    this.backup = p;
+    p.on('connection', (conn) => this.backup === p && this.onGuest(conn));
+    // best effort: if the backup server is unreachable, try again slowly, then give up
+    let tries = 0;
+    p.on('error', () => {});
+    p.on('disconnected', () => {
+      if (this.backup !== p || p.destroyed || ++tries > 4) return;
+      setTimeout(() => this.backup === p && !p.destroyed && p.disconnected && p.reconnect(), 5000 * tries);
     });
   }
 
@@ -208,21 +268,44 @@ export class Party {
   }
 
   // ---------------------------------------------------------------- guest
-  join(code, name) {
+  async join(code, name) {
+    let last = null;
+    let missing = 0;
+    const list = modes();
+    for (const mode of list) {
+      try {
+        await this.joinOn(mode, code, name, 25000);
+        return;
+      } catch (e) {
+        if (e.final) throw e; // the host answered and said no
+        if (e.missing) missing++;
+        last = e;
+      }
+    }
+    // a server we reached said nobody has that code
+    if (missing > 0) throw new Error('No party with that code.');
+    throw last && !last.missing ? last : new Error("Couldn't reach that party. Check the code and try again.");
+  }
+
+  joinOn(mode, code, name, wait) {
     return new Promise((resolve, reject) => {
-      const peer = new window.Peer(peerOptions());
+      const peer = new window.Peer(randomId(), peerOptions(mode));
       let settled = false;
-      const fail = (why) => {
+      const fail = (why, extra) => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
         peer.destroy();
-        reject(new Error(why));
+        reject(Object.assign(new Error(why), extra || {}));
       };
-      const timer = setTimeout(() => fail("Couldn't reach that party. Check the code and try again."), 25000);
+      const timer = setTimeout(() => fail("Couldn't reach that party. Check the code and try again."), wait);
       peer.on('error', (e) => {
-        if (e.type === 'peer-unavailable') fail('No party with that code.');
-        else if (!settled) fail('Connection problem: ' + (e.type || e.message));
-        else this.h.error && this.h.error(e);
+        if (e.type === 'peer-unavailable') fail('No party with that code.', { missing: true });
+        else if (!settled) {
+          if (mode === 'relay' && NET_ERRORS.includes(e.type)) relayFailed();
+          fail('Connection problem: ' + (e.type || e.message));
+        }
+        else if (this.peer === peer) this.h.error && this.h.error(e);
       });
       peer.on('open', (myId) => {
         const conn = peer.connect(ID_PREFIX + code.toLowerCase(), { reliable: true });
@@ -231,8 +314,7 @@ export class Party {
         });
         conn.on('data', (msg) => {
           if (msg.t === 'deny') {
-            clearTimeout(timer);
-            fail(msg.why);
+            fail(msg.why, { final: true });
             return;
           }
           if (!settled && msg.t === 'lobby') {
@@ -240,15 +322,16 @@ export class Party {
             clearTimeout(timer);
             this.peer = peer;
             this.isHost = false;
+            this.mode = mode;
             this.code = code.toUpperCase();
             this.myId = myId;
             this.hostConn = conn;
             resolve();
           }
-          this.onGuestData(msg);
+          if (this.peer === peer) this.onGuestData(msg);
         });
         conn.on('close', () => {
-          if (settled && this.peer) {
+          if (settled && this.peer === peer) {
             this.h.closed && this.h.closed(this.kickedOut ? 'The host removed you from the party.' : 'The host left the party.');
             this.leave();
           } else fail('The host closed the connection.');
@@ -314,6 +397,8 @@ export class Party {
   leave() {
     const p = this.peer;
     this.peer = null;
+    if (this.backup && !this.backup.destroyed) this.backup.destroy();
+    this.backup = null;
     this.conns.clear();
     this.hostConn = null;
     this.members = [];
@@ -344,20 +429,69 @@ export class Directory {
     this.timer = null;
     this.closed = true;
     this.lastList = [];
+    this.netFails = 0;
+  }
+
+  // the old-style list runs over lan-server.js, or the backup server
+  mode() {
+    return lanInfo ? 'lan' : 'cloud';
   }
 
   open() {
     if (!this.closed) return;
     this.closed = false;
-    this.connect();
+    // The brokers carry the list directly; the old way (one browser keeps the list,
+    // reached over PeerJS) runs alongside only when the brokers are unreachable.
+    if (!lanInfo) {
+      this.relayItems = new Map();
+      this.relayFn = (m) => {
+        if (m.k === 'reg' && m.listing && typeof m.listing.code === 'string') this.relayItems.set(m.listing.code, { listing: m.listing, at: Date.now() });
+        else if (m.k === 'unreg') this.relayItems.delete(m.code);
+        else return;
+        this.emitMerged();
+      };
+      relaySubscribe(LIST_TOPIC, this.relayFn);
+    }
+    this.openedAt = Date.now();
+    this.useOld = !!lanInfo;
+    if (this.useOld) this.connect();
     this.timer = setInterval(() => this.tick(), 4000);
+    setTimeout(() => this.tick(), 1500);
   }
 
   close() {
     this.closed = true;
     clearInterval(this.timer);
     this.timer = null;
+    if (this.relayFn) relayUnsubscribe(LIST_TOPIC, this.relayFn);
+    this.relayFn = null;
     this.teardown();
+  }
+
+  relayList() {
+    const now = Date.now();
+    const out = [];
+    if (this.relayItems) {
+      for (const [k, v] of this.relayItems) {
+        if (now - v.at > 14000) this.relayItems.delete(k);
+        else out.push(v.listing);
+      }
+    }
+    return out;
+  }
+
+  // what the browse screen shows: broker list plus the old-style list, no duplicates
+  emitMerged(oldItems) {
+    if (oldItems) this.oldItems = oldItems;
+    const seen = new Set();
+    const items = [];
+    for (const it of [...this.relayList(), ...(this.oldItems || [])]) {
+      if (seen.has(it.code)) continue;
+      seen.add(it.code);
+      items.push(it);
+    }
+    this.lastList = items;
+    this.onList && this.onList(items);
   }
 
   teardown() {
@@ -378,9 +512,10 @@ export class Directory {
   connect() {
     if (this.closed || this.peer) return;
     // try to become the directory
-    const dir = new window.Peer(DIR_ID, peerOptions());
+    const dir = new window.Peer(DIR_ID, peerOptions(this.mode()));
     this.peer = dir;
     dir.on('open', () => {
+      this.netFails = 0;
       this.isDir = true;
       this.listings.clear();
       dir.on('connection', (c) => {
@@ -400,7 +535,8 @@ export class Directory {
         dir.destroy();
         this.peer = null;
         this.joinDirectory();
-      } else if (e.type === 'network' || e.type === 'server-error' || e.type === 'socket-error' || e.type === 'socket-closed') {
+      } else if (NET_ERRORS.includes(e.type)) {
+        this.netFails++;
         this.retrySoon();
       }
     });
@@ -410,7 +546,7 @@ export class Directory {
   }
 
   joinDirectory() {
-    const p = new window.Peer(peerOptions());
+    const p = new window.Peer(randomId(), peerOptions(this.mode()));
     this.peer = p;
     // allow extra time for the first connection; after that expect regular replies
     this.lastHeard = Date.now() + 18000;
@@ -452,8 +588,7 @@ export class Directory {
   }
 
   emit(items) {
-    this.lastList = items;
-    this.onList && this.onList(items);
+    this.emitMerged(items);
   }
 
   publish(listing) {
@@ -465,11 +600,23 @@ export class Directory {
     const code = this.mine && this.mine.code;
     this.mine = null;
     if (!code) return;
+    if (this.relayFn) relayPublish(LIST_TOPIC, { k: 'unreg', code });
     if (this.isDir) this.listings.delete(code);
     else if (this.conn && this.conn.open) this.conn.send({ t: 'unreg', code });
   }
 
   tick() {
+    if (this.closed) return;
+    if (this.relayFn) {
+      if (this.mine) relayPublish(LIST_TOPIC, { k: 'reg', listing: this.mine });
+      // brokers unreachable: also run the old-style list over the backup server
+      const down = !relayConnected() && Date.now() - this.openedAt > 8000;
+      if (down && !this.useOld) {
+        this.useOld = true;
+        this.connect();
+      }
+      if (!this.useOld) return this.emitMerged();
+    }
     if (this.isDir) {
       if (this.mine) this.listings.set(this.mine.code, { listing: this.mine, at: Date.now() });
       this.emit(this.items());
