@@ -63,10 +63,10 @@
       <div class="opt" id="ruleOpts">
         <label>Rules</label>
         <div class="toggles">
-          <label class="tog"><input type="checkbox" id="rOffside" checked /> Offside</label>
-          <label class="tog"><input type="checkbox" id="rIcing" checked /> Icing</label>
-          <label class="tog"><input type="checkbox" id="rPenalties" checked /> Penalties</label>
-          <label class="tog"><input type="checkbox" id="rAutoSwitch" checked /> Auto-switch player</label>
+          <label class="tog"><input type="checkbox" id="rOffside" /> Offside</label>
+          <label class="tog"><input type="checkbox" id="rIcing" /> Icing</label>
+          <label class="tog"><input type="checkbox" id="rPenalties" /> Penalties</label>
+          <label class="tog"><input type="checkbox" id="rAutoSwitch" /> Auto-switch player</label>
         </div>
       </div>
       <div class="menu-actions">
@@ -177,7 +177,7 @@
           <table>
             <tr><td><kbd>Space</kbd> tap</td><td>Quick wrist shot / snap</td></tr>
             <tr><td><kbd>Space</kbd> hold</td><td>Charge — full charge = slapshot (higher &amp; harder)</td></tr>
-            <tr><td>Direction while shooting</td><td>Pick the post to aim at</td></tr>
+            <tr><td>While holding <kbd>Space</kbd></td><td>Aim: <kbd>W</kbd>/<kbd>S</kbd> move the gold target up/down, <kbd>A</kbd>/<kbd>D</kbd> left/right (shown on the mini net)</td></tr>
             <tr><td><kbd>F</kbd></td><td>Pass (toward the teammate you point at)</td></tr>
           </table>
         </div>
@@ -200,6 +200,7 @@
             <tr><td><kbd>C</kbd></td><td>Change camera</td></tr>
             <tr><td><kbd>P</kbd> / <kbd>Esc</kbd></td><td>Pause</td></tr>
             <tr><td><kbd>M</kbd></td><td>Mute</td></tr>
+            <tr><td><kbd>Space</kbd> / click</td><td>Skip a goal replay</td></tr>
           </table>
           <p class="small">Gamepad: left stick move · A shoot/check · X pass/poke · B stop · RB sprint · LB backwards · Y switch · View goalie · Start pause</p>
         </div>
@@ -228,6 +229,7 @@
       <span id="hudPP"></span>
     </div>
     <div id="soTrack" class="hidden"></div>
+    <canvas id="aimNet" class="hidden" width="200" height="124"></canvas>
     <div id="playerCard">
       <div id="pcName"></div>
       <div class="bar"><div id="stamina"></div></div>
@@ -235,6 +237,7 @@
     </div>
     <canvas id="minimap" width="244" height="104"></canvas>
     <div id="msg"><div class="big"></div><div class="sub"></div></div>
+    <div id="replayBadge" class="hidden"><b>⟲ REPLAY</b><span id="replaySkip">Press Space or click to skip</span></div>
     <div id="hint">WASD skate · Shift sprint · X backwards · Space shoot/check · F pass/poke · E switch · G goalie · C camera · P pause</div>
   </div>
 

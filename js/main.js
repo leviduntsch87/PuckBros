@@ -70,6 +70,91 @@ function updateMarker(t) {
   arrow.position.y = (c.isGoalie ? 1.85 : 2.05) + Math.sin(t * 6) * 0.08;
   ringMesh.material.color.setHex(c.hasPuck && c.hasPuck() ? 0xff9100 : 0xffeb3b);
 }
+// shot aiming target on the net, shown while you hold shoot
+const aimMat = new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+const aimTarget = new THREE.Group();
+const aimRing = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.16, 28), aimMat);
+const aimDot = new THREE.Mesh(new THREE.CircleGeometry(0.035, 12), aimMat);
+aimTarget.add(aimRing, aimDot);
+for (let i = 0; i < 4; i++) {
+  const tick = new THREE.Mesh(new THREE.PlaneGeometry(0.07, 0.016), aimMat);
+  const a = (i * Math.PI) / 2;
+  tick.position.set(Math.cos(a) * 0.17, Math.sin(a) * 0.17, 0);
+  tick.rotation.z = a;
+  aimTarget.add(tick);
+}
+aimTarget.traverse((o) => (o.renderOrder = 999));
+aimTarget.visible = false;
+scene.add(aimTarget);
+// the mini net next to the power bar: the goal as the shooter sees it
+let aimCanvas = null;
+let actx = null;
+function drawAimNet(c, a) {
+  const W = aimCanvas.width;
+  const H = aimCanvas.height;
+  actx.clearRect(0, 0, W, H);
+  const pad = 18;
+  const nw = W - pad * 2;
+  const nh = nw * (1.22 / 1.83);
+  const x0 = pad;
+  const y0 = H - 12 - nh;
+  // mesh
+  actx.strokeStyle = 'rgba(255,255,255,0.25)';
+  actx.lineWidth = 1;
+  for (let i = 1; i < 8; i++) {
+    actx.beginPath();
+    actx.moveTo(x0 + (nw * i) / 8, y0);
+    actx.lineTo(x0 + (nw * i) / 8, y0 + nh);
+    actx.stroke();
+  }
+  for (let i = 1; i < 5; i++) {
+    actx.beginPath();
+    actx.moveTo(x0, y0 + (nh * i) / 5);
+    actx.lineTo(x0 + nw, y0 + (nh * i) / 5);
+    actx.stroke();
+  }
+  // posts, crossbar and ice
+  actx.strokeStyle = '#e53935';
+  actx.lineWidth = 5;
+  actx.beginPath();
+  actx.moveTo(x0, y0 + nh);
+  actx.lineTo(x0, y0);
+  actx.lineTo(x0 + nw, y0);
+  actx.lineTo(x0 + nw, y0 + nh);
+  actx.stroke();
+  actx.fillStyle = '#cfe3ff';
+  actx.fillRect(4, y0 + nh, W - 8, 4);
+  // target: shooter's right is +z when attacking +x
+  const across = (c.aimPt.z * a) / 0.915; // -1 left post .. 1 right post
+  const tx = x0 + nw / 2 + (across * nw) / 2;
+  const ty = y0 + nh - (c.aimPt.y / 1.22) * nh;
+  actx.strokeStyle = '#ffd54f';
+  actx.fillStyle = '#ffd54f';
+  actx.lineWidth = 3;
+  actx.beginPath();
+  actx.arc(tx, ty, 9, 0, Math.PI * 2);
+  actx.stroke();
+  actx.beginPath();
+  actx.arc(tx, ty, 3, 0, Math.PI * 2);
+  actx.fill();
+}
+function updateAimTarget(t) {
+  const c = game && game.controlled;
+  const show = !!(c && !c.isGoalie && c.aimPt && c.hasPuck() && (c.charge > 0 || c.sweep) && !(game.replay.active || game.replayShown));
+  aimTarget.visible = show;
+  if (!aimCanvas) {
+    aimCanvas = document.getElementById('aimNet');
+    actx = aimCanvas.getContext('2d');
+  }
+  aimCanvas.classList.toggle('hidden', !show);
+  if (!show) return;
+  drawAimNet(c, game.attackDir[c.team]);
+  const a = game.attackDir[c.team];
+  aimTarget.position.set(a * (RINK.GOAL_X + 0.02), c.aimPt.y, c.aimPt.z);
+  aimTarget.rotation.set(0, a > 0 ? -Math.PI / 2 : Math.PI / 2, 0);
+  aimTarget.scale.setScalar(1.5 + Math.sin(t * 10) * 0.1);
+  aimRing.rotation.z = t * 2;
+}
 function spawn(x, y, z, vx, vy, vz, life) {
   const p = particles[pCursor];
   pCursor = (pCursor + 1) % MAXP;
@@ -910,7 +995,12 @@ function updateCamera(dt) {
     const so = game.state.startsWith('so_');
     let mode = camMode;
     if (so) mode = 1;
-    if (mode === 0) {
+    if (game.replay.active || game.replayShown) {
+      // replay camera: low and close, looking at the net the puck is near
+      const sd = Math.sign(p.x) || 1;
+      tgtPos.set(clamp(p.x, -26, 26) - sd * 6, 3.0, p.z * 0.6 + 6.2);
+      tgtLook.set(p.x + sd * 1.2, 0.5, p.z * 0.85);
+    } else if (mode === 0) {
       const x = clamp(fxp, -23, 23);
       tgtPos.set(x * 0.94, 9.8, 16.5 + fzp * 0.12);
       tgtLook.set(x, 0, fzp * 0.45 - 1.2);
@@ -1057,6 +1147,11 @@ function updateHUD(g) {
 // ------------------------------------------------------------------ loop
 let last = performance.now();
 let first = true;
+let replayClick = false;
+$('view').addEventListener('pointerdown', () => {
+  if (game && game.replay.active) replayClick = true;
+});
+
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -1064,6 +1159,15 @@ function frame(now) {
   sprayBudget = 6;
 
   if (game) {
+    // goal replays: Space, Enter, pass or a click skips (the host decides online)
+    const inReplay = game.replay.active || game.replayShown;
+    if (inReplay && !pauseOpen && (ui.shootPressed || ui.passPressed || input.hit('Enter') || replayClick)) {
+      if (game.replay.active) game.skipReplay();
+    }
+    replayClick = false;
+    $('replayBadge').classList.toggle('hidden', !inReplay);
+    $('msg').style.visibility = inReplay ? 'hidden' : '';
+    if (inReplay) $('replaySkip').textContent = game.replica ? 'The host can skip' : 'Press Space or click to skip';
     if (ui.pausePressed) togglePause();
     if (ui.cameraPressed) {
       camMode = (camMode + 1) % CAM_MODES.length;
@@ -1101,6 +1205,7 @@ function frame(now) {
   }
   updateParticles(dt);
   updateMarker(now / 1000);
+  updateAimTarget(now / 1000);
   updateNameTags();
   updateCamera(dt);
   arena.jumboGroup.visible = !(game && camMode === 2);

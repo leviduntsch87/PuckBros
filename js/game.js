@@ -3,6 +3,7 @@ import { Puck, boardContact } from './physics.js';
 import { Skater, Goalie, emptyInput } from './player.js';
 import { createSkaterModel, createGoalieModel, createPuckModel } from './character.js';
 import { runTeamAI, shooterAI } from './ai.js';
+import { Replay } from './replay.js';
 
 const STEP = 1 / 120;
 
@@ -39,7 +40,9 @@ export class Game {
   constructor(scene, settings, hooks) {
     this.scene = scene;
     this.settings = settings;
-    this.hooks = hooks; // { message, sound, intermission, gameOver }
+    this.hooks = hooks; // { message, sound, intermission, gameOver, replay }
+    this.replay = new Replay(this);
+    this.replays = settings.replays !== false;
     this.rules = { offside: settings.offside, icing: settings.icing, penalties: settings.penalties };
     this.diff = DIFFICULTY[settings.difficulty] || DIFFICULTY.normal;
     this.teams = [TEAMS[settings.home], TEAMS[settings.away]];
@@ -298,6 +301,7 @@ export class Game {
   }
 
   setupFaceoff(dot) {
+    this.replay.clear();
     this.state = 'faceoff';
     this.stateT = 1.7;
     this.faceoffDot = dot;
@@ -524,6 +528,7 @@ export class Game {
     this.sound('horn');
     this.sound('goal', { team });
     this.excitement = 1;
+    if (this.replays) this.replay.goal(1.4);
     for (const s of this.skaters) s.celebrate = s.team === team && s.onIce();
     // power play goal ends the oldest minor of the shorthanded team
     if (ppGoal) {
@@ -599,6 +604,7 @@ export class Game {
     const defenders = this.humansOn(def);
     const keeper = defenders.find((h) => h.homePos === 'G') || defenders[this.so.count[team] % Math.max(1, defenders.length)];
     if (keeper) this.setControlFor(keeper, this.goalies[def]);
+    this.replay.clear();
     this.state = 'so_ready';
     this.stateT = 1.6;
     const who = this.online ? `${this.teams[team].short} SHOOTS` : team === this.userTeam ? 'YOUR SHOT' : 'DEFEND THE NET';
@@ -620,6 +626,7 @@ export class Game {
       this.sound('goal', { team });
       this.excitement = 1;
       so.shooter.celebrate = true;
+      if (this.replays) this.replay.goal(1.1);
       this.message('SCORES!', `${this.teams[team].short} #${so.shooter.number}`, '#69f0ae', 2.2);
     } else {
       this.sound('whistle');
@@ -715,13 +722,24 @@ export class Game {
       inp.shoot = ui.shoot;
       inp.pass = ui.passPressed;
       inp.passDir = Math.hypot(mx, mz) > 0.3 ? { x: mx, z: mz } : null;
-      // aim: lateral input picks the post, charge picks the height
-      const p = c.charge;
+      // Aiming. Holding shoot puts a gold target on the net (also drawn on a small
+      // net next to the power bar). While it is held, up/down moves the target up and
+      // down and left/right moves it across, as the shooter sees the net. Let go to shoot.
       if (ui.shoot || c.charge > 0) {
-        // hold a direction = pick that corner (just inside the post); no direction = the side the goalie isn't on.
-        // A quick tap stays low; the longer you charge, the higher it goes, up to just under the bar.
-        inp.aim = { z: Math.abs(mz) > 0.35 ? Math.sign(mz) * 0.74 : (this.goalieDefending(c.team).z > 0 ? -0.7 : 0.7), y: Math.min(1.06, 0.12 + p * 1.0) };
-      }
+        if (!c.aimPt) {
+          const side = Math.abs(ui.right) > 0.35 ? Math.sign(ui.right) * this.attackDir[c.team] : this.goalieDefending(c.team).z > 0 ? -1 : 1;
+          c.aimPt = { z: side * 0.55, y: 0.35 };
+        }
+        const a = this.attackDir[c.team];
+        const dt = this.frameDt || 1 / 60;
+        // the shooter's right is +z when attacking +x
+        c.aimPt.z = clamp(c.aimPt.z + ui.right * a * 1.9 * dt, -0.8, 0.8);
+        c.aimPt.y = clamp(c.aimPt.y + ui.fwd * 1.5 * dt, 0.08, 1.1);
+        inp.aim = { z: c.aimPt.z, y: c.aimPt.y };
+        // while aiming, the stick steers the target and the skater just glides
+        inp.mx = inp.mz = 0;
+        inp.passDir = null;
+      } else c.aimPt = null;
       inp.check = inp.poke = false;
     } else {
       inp.shoot = false;
@@ -752,7 +770,19 @@ export class Game {
       this.updateVisuals(dt);
       return;
     }
+    // goal replay: the simulation waits while the last few seconds play back
+    if (this.replay.active) {
+      if (!this.replay.tick(dt)) this.afterReplay();
+      this.updateVisuals(dt);
+      return;
+    }
     this.time += dt;
+    this.frameDt = dt;
+    if (this.replay.maybeStart()) {
+      this.hooks.replay && this.hooks.replay(true);
+      this.updateVisuals(dt);
+      return;
+    }
     this.excitement = Math.max(0, this.excitement - dt * 0.25);
     const live = this.state === 'play' || this.state === 'so_attempt';
 
@@ -855,6 +885,19 @@ export class Game {
 
     this.processEvents();
     this.updateVisuals(dt);
+    this.replay.record();
+  }
+
+  afterReplay() {
+    // straight back to the face-off once the replay is over
+    if (this.state === 'goal' || this.state === 'so_result') this.stateT = Math.min(this.stateT, 0.9);
+    this.hooks.replay && this.hooks.replay(false);
+  }
+
+  skipReplay() {
+    if (!this.replay.active) return;
+    this.replay.stop();
+    this.afterReplay();
   }
 
   updateAttempt(dt) {
@@ -1258,6 +1301,7 @@ export class Game {
         r(s.x), r(s.z), r(s.vx), r(s.vz), r(s.facing), STATES.indexOf(s.state), s.visible ? 1 : 0,
         r(s.blade.lx), r(s.blade.ly), r(s.blade.lz), r(s.anim.windup), r(s.anim.stop), s.anim.stopSide,
         r(s.anim.twist), r(s.anim.accel), s.celebrate ? 1 : 0, s.backskating ? 1 : 0, r(s.stamina), r(s.charge), r(s.anim.follow),
+        s.aimPt ? r(s.aimPt.z) : null, s.aimPt ? r(s.aimPt.y) : null,
       ]),
       gk: this.goalies.map((g) => [
         r(g.x), r(g.z), r(g.facing), r(g.butterfly), r(g.glove.lx), r(g.glove.ly), r(g.glove.lz),
@@ -1265,6 +1309,7 @@ export class Game {
       ]),
       pk: [r(p.x), r(p.y), r(p.z), r(p.vx), r(p.vy), r(p.vz), p.holder ? this.skaters.indexOf(p.holder) : -1, p.goalieHolder ? p.goalieHolder.team : -1],
       hu: this.humans.map((h) => [h.id, this.entityId(h.entity)]),
+      rp: this.replay.active ? 1 : 0,
     };
   }
 
@@ -1283,6 +1328,7 @@ export class Game {
     this.penalties = d.pen.map(([i, time, type]) => ({ player: this.skaters[i], team: this.skaters[i].team, time, type }));
     this.delayedPenalty = d.del >= 0 ? { offender: { team: d.del } } : null;
     this.so = d.so ? { results: d.so.r, penalty: d.so.p } : null;
+    this.replayShown = !!d.rp;
     d.sk.forEach((a, i) => {
       const s = this.skaters[i];
       s.state = STATES[a[5]];
@@ -1300,6 +1346,7 @@ export class Game {
       s.backskating = !!a[16];
       s.stamina = a[17];
       s.charge = a[18];
+      s.aimPt = a[20] === null || a[20] === undefined ? null : { z: a[20], y: a[21] };
     });
     d.gk.forEach((a, t) => {
       const g = this.goalies[t];

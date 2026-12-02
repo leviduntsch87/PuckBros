@@ -48,6 +48,8 @@ Keep the server window open while you play. If your computer asks whether to all
 - Three periods, and the teams switch ends each period. A tie goes to sudden-death **overtime**, then a **shootout**.
 - **Face-offs** happen at center ice and at the nearest dot after a stoppage. Time the draw (press Space or F as the puck drops) to win it more often.
 - **Offside**, **icing** (not called on a team that is shorthanded), and pucks over the glass.
+- Offside, icing, penalties and auto-switch are **off by default**. Turn them on in the main menu.
+- After every goal there's a **replay**, slowing down near the goal. Press Space or click to skip it.
 - A goalie who freezes the puck stops play.
 - **Penalties** (2-minute minors, scaled to the period length): tripping, hooking, boarding, charging, interference, goaltender interference, and delay of game.
   - **Delayed penalty**: play continues until the team that committed the penalty touches the puck.
@@ -68,7 +70,7 @@ Keep the server window open while you play. If your computer asks whether to all
 | Shift | Sprint |
 | X (hold) | Skate backwards |
 | Q | Hockey stop |
-| Space | Shoot. Tap for a wrist shot, hold for a slapshot. Hold a direction to pick a post. Without the puck: body check. |
+| Space | Shoot. Tap for a wrist shot, hold for a slapshot. While you hold it, a gold target appears on the net and on a mini net by the power bar: W/S move it up and down, A/D move it left and right, then let go to shoot there. Without the puck: body check. Also skips a goal replay. |
 | F | Pass toward the teammate you point at. Without the puck: poke check. |
 | E / Tab | Switch player |
 | G | Control your goalie (Space = butterfly, F = pass, Q = freeze the puck) |

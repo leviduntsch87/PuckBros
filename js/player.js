@@ -398,7 +398,7 @@ export class Skater {
       ty = 0.15 + Math.random() * 0.8;
     }
     // shots get higher with power (slapshots rise), stay low with a flick
-    if (power < 0.25) ty = Math.min(ty, 0.45);
+    if (power < 0.25 && !this.controlled) ty = Math.min(ty, 0.45);
 
     let tx = netX;
     const angToNet = Math.atan2(netX - puck.x, tz - puck.z);
