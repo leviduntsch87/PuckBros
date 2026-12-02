@@ -1,0 +1,253 @@
+// Player accounts, tokens, gear and career stats.
+//
+// Accounts live in this browser (localStorage): sign up with an email and a
+// password, and everything you earn is saved to that account. Several people can
+// have accounts on the same computer, and the leaderboards rank all of them.
+// Without signing in you play as a Guest, whose progress is also kept here.
+
+import { STICKS, stickById } from './gear.js';
+
+const KEY = 'puckbros.accounts.v1';
+const CUR = 'puckbros.current.v1';
+const GUEST = '__guest';
+export const START_TOKENS = 100;
+
+const blankStats = () => ({ games: 0, wins: 0, losses: 0, time: 0, goals: 0, assists: 0, shots: 0, saves: 0, hits: 0, drills: 0, golds: 0, earned: 0 });
+
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY) || '{}');
+    return d && typeof d === 'object' ? d : {};
+  } catch {
+    return {};
+  }
+}
+let db = load();
+function persist() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(db));
+  } catch {}
+}
+function fresh(email, name) {
+  return { email, name, created: Date.now(), tokens: START_TOKENS, owned: ['classic'], stick: 'classic', stats: blankStats(), drills: {} };
+}
+function fix(a) {
+  a.stats = { ...blankStats(), ...(a.stats || {}) };
+  a.owned = a.owned && a.owned.length ? a.owned : ['classic'];
+  a.drills = a.drills || {};
+  if (typeof a.tokens !== 'number') a.tokens = START_TOKENS;
+  return a;
+}
+
+// ---- password hashing (PBKDF2 where the browser allows it)
+const toHex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+function weakHash(text) {
+  // fallback for plain-http pages (e.g. the LAN server) where WebCrypto is missing
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let r = 0; r < 2000; r++) {
+    for (let i = 0; i < text.length; i++) {
+      h1 = Math.imul(h1 ^ text.charCodeAt(i), 16777619);
+      h2 = Math.imul(h2 ^ (text.charCodeAt(i) + r), 2246822519);
+    }
+  }
+  return (h1 >>> 0).toString(16) + (h2 >>> 0).toString(16);
+}
+async function hashPw(pw, salt) {
+  if (window.crypto && crypto.subtle) {
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new TextEncoder().encode(salt), iterations: 100000, hash: 'SHA-256' }, key, 256);
+    return 'p1:' + toHex(bits);
+  }
+  return 'w1:' + weakHash(salt + ':' + pw);
+}
+const newSalt = () => {
+  const a = new Uint8Array(12);
+  (window.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => (a[i] = (Math.random() * 256) | 0));
+  return toHex(a);
+};
+const normEmail = (e) => String(e || '').trim().toLowerCase();
+export const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normEmail(e));
+
+// ---- the signed-in account
+const listeners = new Set();
+function emit() {
+  listeners.forEach((f) => f(current()));
+}
+export function onChange(f) {
+  listeners.add(f);
+}
+
+function currentId() {
+  let id = null;
+  try {
+    id = localStorage.getItem(CUR);
+  } catch {}
+  return id && db[id] ? id : GUEST;
+}
+export function current() {
+  const id = currentId();
+  if (!db[id]) {
+    db[id] = fresh(null, 'Guest');
+    persist();
+  }
+  return fix(db[id]);
+}
+export const isGuest = () => currentId() === GUEST;
+
+function setCurrent(id) {
+  try {
+    if (id === GUEST) localStorage.removeItem(CUR);
+    else localStorage.setItem(CUR, id);
+  } catch {}
+  emit();
+}
+
+export async function signUp(email, name, pw) {
+  const id = normEmail(email);
+  if (!validEmail(id)) throw new Error('Enter a valid email address.');
+  if (!name || !name.trim()) throw new Error('Pick a player name.');
+  if (!pw || pw.length < 6) throw new Error('Use a password of at least 6 characters.');
+  db = load();
+  if (db[id]) throw new Error('There is already an account with that email. Sign in instead.');
+  const salt = newSalt();
+  const acc = fresh(id, name.trim().slice(0, 16));
+  acc.salt = salt;
+  acc.hash = await hashPw(pw, salt);
+  // a guest's progress moves into the new account
+  const g = db[GUEST];
+  if (g && (g.stats.games || g.stats.drills || g.tokens !== START_TOKENS || g.owned.length > 1)) {
+    Object.assign(acc, { tokens: g.tokens, owned: [...g.owned], stick: g.stick, stats: { ...g.stats }, drills: { ...g.drills } });
+    db[GUEST] = fresh(null, 'Guest');
+  }
+  db[id] = acc;
+  persist();
+  setCurrent(id);
+  return acc;
+}
+
+export async function signIn(email, pw) {
+  const id = normEmail(email);
+  db = load();
+  const acc = db[id];
+  if (!acc || id === GUEST) throw new Error('No account with that email on this device.');
+  const h = await hashPw(pw, acc.salt);
+  // an account made over plain http has a fallback hash; accept either kind
+  const alt = acc.hash.startsWith('w1:') ? 'w1:' + weakHash(acc.salt + ':' + pw) : h;
+  if (h !== acc.hash && alt !== acc.hash) throw new Error('Wrong password.');
+  setCurrent(id);
+  return acc;
+}
+
+export function signOut() {
+  setCurrent(GUEST);
+}
+
+export function rename(name) {
+  const a = current();
+  if (name && name.trim()) a.name = name.trim().slice(0, 16);
+  persist();
+  emit();
+}
+
+// ---- tokens & gear
+export function addTokens(n) {
+  const a = current();
+  n = Math.max(0, Math.round(n));
+  a.tokens += n;
+  a.stats.earned += n;
+  persist();
+  emit();
+  return n;
+}
+export function buy(id) {
+  const a = current();
+  const st = stickById(id);
+  if (a.owned.includes(id)) return true;
+  if (a.tokens < st.price) return false;
+  a.tokens -= st.price;
+  a.owned.push(id);
+  a.stick = id;
+  persist();
+  emit();
+  return true;
+}
+export function equip(id) {
+  const a = current();
+  if (!a.owned.includes(id)) return;
+  a.stick = id;
+  persist();
+  emit();
+}
+export const myStick = () => stickById(current().stick);
+export { STICKS };
+
+// ---- stats
+let timeBuf = 0;
+export function addTime(sec) {
+  timeBuf += sec;
+  if (timeBuf >= 10) flushTime();
+}
+export function flushTime() {
+  if (timeBuf <= 0) return;
+  current().stats.time += timeBuf;
+  timeBuf = 0;
+  persist();
+}
+
+// end of a game: { goals, assists, shots, saves, hits, result: 'win'|'loss'|null }
+export function recordGame(r) {
+  const s = current().stats;
+  s.goals += r.goals || 0;
+  s.assists += r.assists || 0;
+  s.shots += r.shots || 0;
+  s.saves += r.saves || 0;
+  s.hits += r.hits || 0;
+  if (r.result) {
+    s.games++;
+    if (r.result === 'win') s.wins++;
+    else s.losses++;
+  }
+  flushTime();
+  persist();
+  // tokens: playing, winning and what you did
+  let t = r.result ? 10 + (r.result === 'win' ? 20 : 0) : 0;
+  t += (r.goals || 0) * 5 + (r.assists || 0) * 3 + Math.floor((r.saves || 0) / 2) + (r.hits || 0);
+  return addTokens(t);
+}
+
+export const MEDALS = ['', 'bronze', 'silver', 'gold'];
+const MEDAL_TOKENS = [0, 10, 20, 35];
+const NEW_MEDAL_BONUS = [0, 20, 40, 80];
+// a finished drill: returns { best, newBest, medal, tokens }
+export function recordDrill(id, score, medal) {
+  const a = current();
+  const d = a.drills[id] || { best: 0, medal: 0, plays: 0 };
+  const newBest = score > d.best;
+  const upgraded = medal > d.medal;
+  let tokens = MEDAL_TOKENS[medal];
+  if (upgraded) for (let m = d.medal + 1; m <= medal; m++) tokens += NEW_MEDAL_BONUS[m];
+  if (upgraded && medal === 3) a.stats.golds++;
+  d.best = Math.max(d.best, score);
+  d.medal = Math.max(d.medal, medal);
+  d.plays++;
+  a.drills[id] = d;
+  a.stats.drills++;
+  flushTime();
+  persist();
+  return { best: d.best, newBest, upgraded, medal, tokens: addTokens(tokens) };
+}
+
+// ---- leaderboards: every account on this device
+export function leaderboard(key) {
+  db = load();
+  const rows = Object.entries(db).map(([id, a]) => {
+    fix(a);
+    let v;
+    if (key.startsWith('drill:')) v = (a.drills[key.slice(6)] || {}).best || 0;
+    else if (key === 'points') v = a.stats.goals + a.stats.assists;
+    else v = a.stats[key] || 0;
+    return { id, name: a.name + (id === GUEST ? '' : ''), guest: id === GUEST, value: v, me: id === currentId() };
+  });
+  return rows.filter((r) => r.value > 0 || r.me).sort((x, y) => y.value - x.value);
+}

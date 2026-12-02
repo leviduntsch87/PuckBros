@@ -15,7 +15,28 @@ Then open http://localhost:8000. It also works as-is on GitHub Pages.
 ## Modes
 - **1 v 1, 2 v 2, 3 v 3**: each team also has a goalie. Play as Center, Wing, Forward, Defense, or **Goalie**. You can switch players (E) or take over your goalie (G) at any time.
 - **Shootout**: best of 3, then sudden death. You shoot when it's your team's turn and play goalie when it isn't.
-- **Training**: just you and the goalies, with no clock and endless pucks. Pick Shooter to practise shots (a new puck comes after each goal, save or miss) or Goalie to face a bot shooter. The scoreboard keeps goals, saves and shooting %.
+
+## Training Center
+
+Six scored drills, each with bronze, silver and gold medals:
+
+| Drill | What you do |
+|---|---|
+| Stickhandling Slalom | Weave through 7 gates with the puck, then score on the empty net. Fastest time wins; missed gates and lost pucks add time. |
+| Target Practice | 10 pucks. The lit target in the net is worth 300, the others 100, any other goal 50. |
+| Passing Lanes | 60 seconds of passing to a teammate who moves between circles on the ice. |
+| Speed Lap | Skate through 8 rings around the rink against the clock. |
+| Breakaway Challenge | 6 breakaways against the goalie; faster goals score more. |
+| Goalie Shot Barrage | You're in net for 15 shots; saves in a row score extra. |
+
+There is also free practice as a shooter (unlimited pucks against the goalie) or as a goalie (a bot shooter keeps coming).
+
+## Accounts, tokens, sticks and leaderboards
+
+- **Accounts:** click the chip at the top of the menu to create an account with an email, player name and password. Accounts are saved in the browser on that device (passwords are stored hashed, never in plain text). Anything you earned as a Guest moves into your new account.
+- **Tokens:** you earn them from games (10 for playing, 20 more for a win, plus goals, assists, saves and hits) and from drill medals (new medals give a big bonus).
+- **Stick Shop:** spend tokens on stick designs (shaft, graphics, blade and tape colours). Your stick shows on your player, in online parties too.
+- **Leaderboards:** time played, goals, assists, points, shots, saves, hits, wins, games, gold medals, tokens earned and every drill's best score. They rank all the accounts on the device.
 
 ## Online party (play with friends)
 1. Click **Online Party** in the main menu, type your name, and click **HOST PARTY**. The game mode, teams, period length, difficulty and rules come from the main menu, and you can still change the mode in the lobby.
@@ -73,7 +94,8 @@ Keep the server window open while you play. If your computer asks whether to all
 | Q | Hockey stop |
 | Space | Shoot. Tap for a wrist shot, hold for a slapshot. While you hold it, a gold target appears on the net and on a mini net by the power bar: W/S move it up and down, A/D move it left and right, then let go to shoot there. Without the puck: body check. Also skips a goal replay. |
 | F | Pass toward the teammate you point at. Without the puck: poke check. |
-| E / Tab | Switch player |
+| E / Tab | Switch to the teammate nearest the puck (white ring) |
+| R | Cycle through every teammate, goalie included; a bot takes over the one you leave |
 | G | Control your goalie (Space = butterfly, F = pass, Q = freeze the puck) |
 | C | Camera: broadcast, behind the play, or overhead |
 | P / Esc | Pause |

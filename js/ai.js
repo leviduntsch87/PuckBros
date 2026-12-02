@@ -1,7 +1,7 @@
 import { RINK, GOAL, clamp, rand, angleTo } from './constants.js';
 
 // Steering: converts a destination into the same input a human would give.
-function steer(sk, tx, tz, opts = {}) {
+export function steer(sk, tx, tz, opts = {}) {
   const inp = sk.input;
   // keep targets inside the rink
   tx = clamp(tx, -RINK.HL + 1.2, RINK.HL - 1.2);
@@ -52,7 +52,7 @@ function nearestOpponent(game, sk) {
   return { opp: best, dist: bd };
 }
 
-function clearInput(sk) {
+export function clearInput(sk) {
   const inp = sk.input;
   inp.shoot = inp.pass = inp.check = inp.poke = false;
   inp.aim = null;
@@ -372,4 +372,4 @@ export function shooterAI(game, sk, dt) {
   }
 }
 
-export { steer };
+

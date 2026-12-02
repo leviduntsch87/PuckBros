@@ -1,5 +1,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { clamp, lerp, PUCK } from './constants.js';
+import { STICKS } from './gear.js';
 
 // Cel-shaded cartoon characters built from primitives and animated procedurally.
 // Local frame of every character: +Z is forward, +X is the character's left, Y up.
@@ -46,6 +47,90 @@ function frontArc(r, tube, arc, mat) {
   g.rotateY(arc / 2 - Math.PI / 2);
   return new THREE.Mesh(g, mat);
 }
+
+// Skater helmet shell. Spherical coordinates (u round the head, 0 = front; th down
+// from the crown) pushed out into a rounded box that is longer front to back. The
+// bottom edge sits above the brows, over the ears at the sides and low at the back.
+let _helmet = null;
+function helmetShell() {
+  if (_helmet) return _helmet;
+  const RX = 0.212;
+  const RY = 0.2;
+  const RZ = 0.255;
+  const C = new THREE.Vector3(0, 0.02, 0.012);
+  const thMax = (u) => Math.PI * (0.51 - 0.18 * Math.cos(u));
+  const at = (u, th, lift = 0) => {
+    const hx = Math.sin(u);
+    const hz = Math.cos(u);
+    const n = 2.7;
+    const k = 1 / Math.pow(Math.abs(hx) ** n + Math.abs(hz) ** n, 1 / n);
+    const st = Math.sin(th);
+    const ct = Math.cos(th);
+    const flat = Math.sign(ct) * Math.abs(ct) ** 0.85;
+    const sc = 1 + lift / 0.21;
+    return new THREE.Vector3(C.x + RX * st * hx * k * sc, C.y + RY * flat * sc, C.z + RZ * st * hz * k * sc);
+  };
+  const U = 48;
+  const V = 18;
+  const pos = [];
+  const idx = [];
+  for (let j = 0; j <= V; j++) {
+    for (let i = 0; i <= U; i++) {
+      const u = (i / U) * Math.PI * 2;
+      const p = at(u, (j / V) * thMax(u));
+      pos.push(p.x, p.y, p.z);
+    }
+  }
+  for (let j = 0; j < V; j++) {
+    for (let i = 0; i < U; i++) {
+      const a = j * (U + 1) + i;
+      const b = a + U + 1;
+      idx.push(a, b, a + 1, a + 1, b, b + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  const edge = [];
+  for (let i = 0; i < U; i++) {
+    const u = (i / U) * Math.PI * 2;
+    edge.push(at(u, thMax(u), 0.002));
+  }
+  // put a small part on the shell: local y along the surface normal, local z along the head
+  const place = (m, u, th, lift = 0) => {
+    const p = at(u, th, lift);
+    const q = at(u, th + 0.05, lift);
+    const nrm = p.clone().sub(C).normalize();
+    const along = q.sub(p).normalize();
+    const x = new THREE.Vector3().crossVectors(nrm, along).normalize();
+    const z = new THREE.Vector3().crossVectors(x, nrm).normalize();
+    m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, nrm, z));
+    m.position.copy(p);
+  };
+  _helmet = { geo, edge, at, thMax, place };
+  return _helmet;
+}
+
+// Hockey stick blade: a side profile pushed out to blade thickness, then bent so
+// the toe curves forward. Built along +z from the heel (z = -0.09) to the toe.
+function bladeGeometry(side, thick, profile) {
+  const shape = new THREE.Shape();
+  profile.forEach(([x, y], i) => (i ? shape.lineTo(x, y) : shape.moveTo(x, y)));
+  const g = new THREE.ExtrudeGeometry(shape, { depth: thick, bevelEnabled: false, curveSegments: 4 });
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const len = p.getX(i);
+    const y = p.getY(i);
+    const t = p.getZ(i) - thick / 2;
+    const s = len / 0.3;
+    p.setXYZ(i, t - side * 0.035 * s * s, y, len - 0.09);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+const BLADE_PROFILE = [[0, 0.1], [0, 0.012], [0.02, 0], [0.25, 0], [0.285, 0.012], [0.3, 0.035], [0.297, 0.06], [0.28, 0.077], [0.24, 0.082], [0.06, 0.07], [0.03, 0.075], [0.018, 0.1]];
+const TAPE_PROFILE = [[0.05, 0.008], [0.255, 0.008], [0.255, 0.066], [0.05, 0.062]];
 
 function part(geo, mat, sx, sy, sz, outline = 1.07) {
   const m = new THREE.Mesh(geo, mat);
@@ -234,53 +319,76 @@ function buildHead(team, goalie) {
     back.position.set(0, 0.05, -0.235);
     head.add(back);
   } else {
-    // Modern skater helmet: a fitted shell that sits just above the brows at the
-    // front and drops low over the back of the head, with ear guards, a chin
-    // strap and a curved half visor.
+    // Modern skater helmet: a longish two-piece shell with a squared-off front, a
+    // rubber edge, raised ridges, vent slots, solid ear covers, a rear adjustment
+    // lock, chin strap and a half visor.
     const shellM = toon(team.primary);
     shellM.side = THREE.DoubleSide;
-    const shell = part(cap(Math.PI * 0.6), shellM, 0.212, 0.205, 0.235);
-    shell.position.set(0, 0.035, -0.01);
-    shell.rotation.x = -0.6;
+    const H = helmetShell();
+    const shell = part(H.geo, shellM, 1, 1, 1, 1.05);
     head.add(shell);
-    // low centre ridge and a few vent slots
-    const ventM = toon(0x16161a);
-    for (const [vx, vz] of [[0.09, 0.06], [-0.09, 0.06], [0.1, -0.07], [-0.1, -0.07]]) {
-      const vent = new THREE.Mesh(BOX, ventM);
-      vent.scale.set(0.012, 0.01, 0.045);
-      vent.position.set(vx, 0.215, vz);
-      vent.rotation.z = -Math.sign(vx) * 0.45;
+    const blackM = toon(0x1b1b1f);
+    // rubber trim round the bottom edge
+    const edge = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(H.edge, true), 64, 0.011, 6, true), blackM);
+    head.add(edge);
+    // seam between the front and back pieces, just behind the crown
+    const seam = [];
+    for (let i = 0; i <= 24; i++) {
+      const t = i / 24;
+      const u = t < 0.5 ? Math.PI / 2 + 0.25 : -Math.PI / 2 - 0.25;
+      const th = H.thMax(u) * Math.abs(1 - 2 * t);
+      seam.push(H.at(u, th, 0.004));
+    }
+    head.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(seam), 32, 0.006, 5), blackM));
+    // two raised ridges running front to back
+    const ridgeM = toon(team.primary);
+    for (const sd of [-1, 1]) {
+      const pts = [];
+      for (let i = 0; i <= 20; i++) {
+        const t = i / 20;
+        const u = t < 0.5 ? sd * 0.42 : Math.PI - sd * 0.42;
+        const th = (t < 0.5 ? H.thMax(u) * (1 - t * 2) * 0.92 : H.thMax(u) * (t * 2 - 1) * 0.8) + 0.18;
+        pts.push(H.at(u, th, 0.008));
+      }
+      head.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.011, 5), ridgeM));
+    }
+    // vent slots
+    for (const [u, th] of [[0.0, 0.55], [0.25, 0.75], [-0.25, 0.75], [Math.PI, 0.6], [Math.PI - 0.5, 0.95], [Math.PI + 0.5, 0.95], [1.1, 0.95], [-1.1, 0.95]]) {
+      const vent = new THREE.Mesh(BOX, blackM);
+      vent.scale.set(0.016, 0.01, 0.05);
+      H.place(vent, u, th, 0.002);
       head.add(vent);
     }
-    // front lip of the shell
-    const lip = frontArc(0.218, 0.014, 2.2, shellM);
-    lip.position.set(0, 0.105, -0.01);
-    lip.scale.z = 1.08;
-    head.add(lip);
-    // ear guards, strap and chin cup
-    const blackM = toon(0x1b1b1f);
+    // ear covers and the rear adjustment lock
     for (const sd of [-1, 1]) {
-      const ear = part(SPHERE, blackM, 0.028, 0.065, 0.06);
-      ear.position.set(sd * 0.205, -0.03, 0.04);
+      const ear = part(SPHERE, blackM, 0.026, 0.06, 0.07, 1.06);
+      ear.position.set(sd * 0.205, -0.075, 0.03);
+      ear.rotation.x = 0.35;
       head.add(ear);
       const strap = new THREE.Mesh(BOX, blackM);
       strap.scale.set(0.012, 0.15, 0.02);
-      strap.position.set(sd * 0.15, -0.14, 0.12);
+      strap.position.set(sd * 0.15, -0.16, 0.12);
       strap.rotation.z = sd * 0.4;
       head.add(strap);
+      const lock = new THREE.Mesh(BOX, blackM);
+      lock.scale.set(0.05, 0.022, 0.02);
+      const lp = H.at(Math.PI + sd * 0.55, H.thMax(Math.PI) - 0.12, 0.006);
+      lock.position.copy(lp);
+      lock.rotation.y = sd * 0.5;
+      head.add(lock);
     }
     const chinCup = part(SPHERE, blackM, 0.05, 0.03, 0.04);
     chinCup.position.set(0, -0.2, 0.17);
     head.add(chinCup);
-    // curved half visor hanging under the front lip
-    const visor = wrapPatch(new THREE.MeshBasicMaterial({ color: 0xa8dcff, transparent: true, opacity: 0.3, side: THREE.DoubleSide }), 0.235, 0.1, 0, 2.3, 1.07);
-    visor.position.set(0, 0.05, -0.005);
+    // half visor under the front edge, with side clips
+    const visor = wrapPatch(new THREE.MeshBasicMaterial({ color: 0xa8dcff, transparent: true, opacity: 0.3, side: THREE.DoubleSide }), 0.232, 0.1, 0, 2.2, 1.12);
+    visor.position.set(0, 0.035, 0.015);
     head.add(visor);
     const vClip = part(CYL, toon(0x2b2b2b), 0.02, 0.012, 0.02, 0);
     for (const sd of [-1, 1]) {
       const c = vClip.clone();
       c.rotation.z = Math.PI / 2;
-      c.position.set(sd * 0.215, 0.06, 0.1);
+      c.position.set(sd * 0.222, 0.05, 0.11);
       head.add(c);
     }
   }
@@ -289,7 +397,7 @@ function buildHead(team, goalie) {
 
 // ------------------------------------------------------------------ skater
 
-export function createSkaterModel(team, number, leftShot) {
+export function createSkaterModel(team, number, leftShot, stickStyle = null) {
   const root = new THREE.Group();
   const jersey = toon(team.primary);
   const pantsM = toon(team.secondary);
@@ -411,15 +519,29 @@ export function createSkaterModel(team, number, leftShot) {
     root.add(upper, fore, elbowPad, glove);
     arms.push({ s, upper, fore, elbowPad, glove });
   }
-  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.035, 1).translate(0, 0, 0.5), new THREE.MeshToonMaterial({ color: 0x2b2b2b, gradientMap }));
-  shaft.castShadow = true;
-  const tape = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.1).translate(0, 0, 0.05), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-  shaft.add(tape);
-  const bladeMesh = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.08, 0.3).translate(0, 0.04, 0.06), new THREE.MeshToonMaterial({ color: 0xf5f5f5, gradientMap }));
-  bladeMesh.castShadow = true;
-  root.add(shaft, bladeMesh);
-
+  // stick: a slim shaft (scaled to length along z, 0 = top) with knob tape, a
+  // graphic band and a tapered hosel; a curved, taped blade
   const side = leftShot ? 1 : -1; // blade side in local x
+  const stickM = { shaft: toon(0), accent: toon(0), blade: toon(0), tape: toon(0), knob: toon(0) };
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.022, 1).translate(0, 0, 0.5), stickM.shaft);
+  shaft.castShadow = true;
+  const knob = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.028, 0.11).translate(0, 0, 0.055), stickM.knob);
+  const knobEnd = new THREE.Mesh(SPHERE, stickM.knob);
+  knobEnd.scale.set(0.022, 0.018, 0.01);
+  const band = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.024, 0.18).translate(0, 0, 0.09), stickM.accent);
+  band.position.z = 0.42;
+  const hosel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.017, 0.16, 6).rotateX(Math.PI / 2).translate(0, 0, 0.92), stickM.blade);
+  hosel.scale.set(1, 0.8, 1);
+  shaft.add(knob, knobEnd, band, hosel);
+  const bladeMesh = new THREE.Mesh(bladeGeometry(side, 0.011, BLADE_PROFILE), stickM.blade);
+  bladeMesh.castShadow = true;
+  bladeMesh.add(new THREE.Mesh(bladeGeometry(side, 0.016, TAPE_PROFILE), stickM.tape));
+  root.add(shaft, bladeMesh);
+  function setStick(style) {
+    for (const k of Object.keys(stickM)) stickM[k].color.setHex(style[k]);
+  }
+  setStick(stickStyle || STICKS[0]);
+
   const v = {
     hip: new THREE.Vector3(),
     knee: new THREE.Vector3(),
@@ -444,6 +566,7 @@ export function createSkaterModel(team, number, leftShot) {
 
   return {
     root,
+    setStick,
     update(sk, dt, time) {
       root.visible = sk.visible;
       if (!sk.visible) return;

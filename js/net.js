@@ -132,7 +132,7 @@ export class Party {
           this.code = code;
           this.myId = 'host';
           this.mode = mode;
-          this.members = [{ id: 'host', name, team: 0, pos: null, host: true }];
+          this.members = [{ id: 'host', name, team: 0, pos: null, host: true, stick: this.stick || 'classic' }];
           peer.on('connection', (conn) => this.onGuest(conn));
           resolve(code);
         });
@@ -186,7 +186,7 @@ export class Party {
       if (this.members.length >= this.maxPlayers) return conn.send({ t: 'deny', why: 'That party is full.' });
       this.conns.set(id, conn);
       const counts = [0, 1].map((t) => this.members.filter((m) => m.team === t).length);
-      this.members.push({ id, name: String(msg.name || 'Player').slice(0, 16), team: counts[1] < counts[0] ? 1 : 0, pos: null, host: false });
+      this.members.push({ id, name: String(msg.name || 'Player').slice(0, 16), stick: String(msg.stick || 'classic').slice(0, 24), team: counts[1] < counts[0] ? 1 : 0, pos: null, host: false });
       this.h.lobby && this.h.lobby();
       this.sendLobby();
     } else if (msg.t === 'pick') {
@@ -310,7 +310,7 @@ export class Party {
       peer.on('open', (myId) => {
         const conn = peer.connect(ID_PREFIX + code.toLowerCase(), { reliable: true });
         conn.on('open', () => {
-          conn.send({ t: 'hello', name });
+          conn.send({ t: 'hello', name, stick: this.stick || 'classic' });
         });
         conn.on('data', (msg) => {
           if (msg.t === 'deny') {

@@ -14,6 +14,9 @@
   <!-- ===================== MAIN MENU ===================== -->
   <div id="menu" class="overlay">
     <div class="menu-card">
+      <div class="acct-bar">
+        <button id="acctChip" class="acct-chip"><span id="acctName">Guest</span><span class="tok">🪙 <b id="acctTokens">0</b></span><span id="acctAction" class="small">Sign in</span></button>
+      </div>
       <h1 class="logo"><span>PUCK</span> <span class="alt">BROS</span></h1>
       <p class="tag">3D arcade-sim hockey · real rink, real rules</p>
 
@@ -24,7 +27,6 @@
           <button data-v="2v2">2 v 2</button>
           <button data-v="3v3" class="on">3 v 3</button>
           <button data-v="shootout">Shootout</button>
-          <button data-v="training">Training</button>
         </div>
       </div>
       <div class="opt">
@@ -75,6 +77,73 @@
         <button id="partyBtn" class="ghost-btn party-btn">👥 Online Party</button>
         <button id="helpBtn" class="ghost-btn">Controls &amp; Rules</button>
       </div>
+      <div class="hub-row">
+        <button id="trainBtn" class="hub-btn"><span>🏋️</span>Training Center<small>Drills &amp; medals</small></button>
+        <button id="shopBtn" class="hub-btn"><span>🏒</span>Stick Shop<small>Spend your tokens</small></button>
+        <button id="boardsBtn" class="hub-btn"><span>🏆</span>Leaderboards<small>Goals, time played…</small></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== ACCOUNT ===================== -->
+  <div id="account" class="overlay hidden">
+    <div class="menu-card narrow-card">
+      <div id="acctForms">
+        <h2>Your Account</h2>
+        <p class="tag">Sign up with your email to keep your tokens, sticks, medals and stats and to show up on the leaderboards.</p>
+        <div class="seg" id="acctTabs"><button data-v="up" class="on">Create account</button><button data-v="in">Sign in</button></div>
+        <div class="opt"><label for="aEmail">Email</label><input id="aEmail" class="txt" type="email" autocomplete="email" placeholder="you@example.com" /></div>
+        <div class="opt" id="aNameRow"><label for="aName">Player name</label><input id="aName" class="txt" maxlength="16" placeholder="Shown on leaderboards" /></div>
+        <div class="opt"><label for="aPass">Password</label><input id="aPass" class="txt" type="password" autocomplete="current-password" placeholder="At least 6 characters" /></div>
+        <p id="aStatus" class="status"></p>
+        <div class="menu-actions">
+          <button id="aGo" class="big-btn small-big">CREATE ACCOUNT</button>
+          <button class="ghost-btn" data-close>Back</button>
+        </div>
+        <p class="small">Accounts are saved in this browser on this device. Anything you earned as a Guest moves into a new account.</p>
+      </div>
+      <div id="acctView" class="hidden">
+        <h2 id="avName"></h2>
+        <p class="small" id="avEmail"></p>
+        <div class="stat-tiles" id="avStats"></div>
+        <div class="menu-actions">
+          <button class="big-btn small-big" data-close>DONE</button>
+          <button id="aRename" class="ghost-btn">Change name</button>
+          <button id="aOut" class="ghost-btn">Sign out</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== TRAINING CENTER ===================== -->
+  <div id="train" class="overlay hidden">
+    <div class="menu-card wide-card">
+      <div class="card-head"><h2>Training Center</h2><span class="tok-pill">🪙 <b class="tokCount">0</b></span></div>
+      <p class="tag">Drills are scored with bronze, silver and gold medals. Medals earn tokens — a new medal earns a big bonus.</p>
+      <div class="drill-grid" id="drillGrid"></div>
+      <div class="menu-actions"><button class="ghost-btn" data-close>Back</button></div>
+    </div>
+  </div>
+
+  <!-- ===================== STICK SHOP ===================== -->
+  <div id="shop" class="overlay hidden">
+    <div class="menu-card wide-card">
+      <div class="card-head"><h2>Stick Shop</h2><span class="tok-pill">🪙 <b class="tokCount">0</b></span></div>
+      <p class="tag">Earn tokens by playing games (wins, goals, assists, saves, hits) and by winning medals in the Training Center.</p>
+      <div class="stick-grid" id="stickGrid"></div>
+      <p id="shopStatus" class="status"></p>
+      <div class="menu-actions"><button class="ghost-btn" data-close>Back</button></div>
+    </div>
+  </div>
+
+  <!-- ===================== LEADERBOARDS ===================== -->
+  <div id="boards" class="overlay hidden">
+    <div class="menu-card wide-card">
+      <h2>Leaderboards</h2>
+      <div class="seg board-tabs" id="boardTabs"></div>
+      <table class="statgrid board"><thead><tr><th>#</th><th>Player</th><th id="boardCol">Value</th></tr></thead><tbody id="boardRows"></tbody></table>
+      <p class="small">Ranks every account on this device.</p>
+      <div class="menu-actions"><button class="ghost-btn" data-close>Back</button></div>
     </div>
   </div>
 
@@ -187,7 +256,8 @@
           <table>
             <tr><td><kbd>Space</kbd></td><td>Body check</td></tr>
             <tr><td><kbd>F</kbd></td><td>Poke check (miss the puck = tripping!)</td></tr>
-            <tr><td><kbd>E</kbd> / <kbd>Tab</kbd></td><td>Switch to the teammate nearest the puck</td></tr>
+            <tr><td><kbd>E</kbd> / <kbd>Tab</kbd></td><td>Switch to the teammate nearest the puck (marked with a white ring)</td></tr>
+            <tr><td><kbd>R</kbd></td><td>Cycle through every teammate (goalie included) — a bot takes over the one you leave</td></tr>
             <tr><td><kbd>G</kbd></td><td>Take control of your goalie / back to skater</td></tr>
           </table>
           <h3>Goalie</h3>
@@ -208,7 +278,8 @@
       </div>
       <h2>Rules</h2>
       <ul class="rules">
-        <li><b>Training:</b> just you and the goalies, no clock, endless pucks. Pick <b>Shooter</b> to practise shooting (a new puck comes after every goal, save or miss) or <b>Goalie</b> to face a bot shooter. The scoreboard shows goals, saves and your shooting %.</li>
+        <li><b>Training Center:</b> six scored drills (stickhandling slalom, target practice, passing, speed lap, breakaways and a goalie shot barrage) with bronze, silver and gold medals, plus free practice as a shooter or goalie.</li>
+        <li><b>Tokens:</b> earned from games (playing, winning, goals, assists, saves, hits) and drill medals. Spend them on sticks in the Stick Shop.</li>
         <li><b>Periods:</b> three periods; ends switch each period. Tied after regulation → sudden-death <b>overtime</b>, then a <b>shootout</b> (best of 3, then sudden death).</li>
         <li><b>Offside:</b> attackers can't cross the opposing blue line before the puck. Face-off outside the zone.</li>
         <li><b>Icing:</b> shooting the puck from your side of center past the opponent's goal line untouched. Face-off in your end. Not called on a team that is shorthanded.</li>
@@ -231,6 +302,8 @@
       <span id="hudPP"></span>
     </div>
     <div id="soTrack" class="hidden"></div>
+    <div id="drillHud" class="hidden"><div class="dh-title"></div><div class="dh-row"><span class="dh-time"></span><span class="dh-score"></span></div><div class="dh-info"></div><div class="dh-medals"></div></div>
+    <div id="switchToast" class="hidden"></div>
     <canvas id="aimNet" class="hidden" width="200" height="124"></canvas>
     <div id="playerCard">
       <div id="pcName"></div>
@@ -240,7 +313,7 @@
     <canvas id="minimap" width="244" height="104"></canvas>
     <div id="msg"><div class="big"></div><div class="sub"></div></div>
     <div id="replayBadge" class="hidden"><b>⟲ REPLAY</b><span id="replaySkip">Press Space or click to skip</span></div>
-    <div id="hint">WASD skate · Shift sprint · X backwards · Space shoot/check · F pass/poke · E switch · G goalie · C camera · P pause</div>
+    <div id="hint">WASD skate · Shift sprint · X backwards · Space shoot/check · F pass/poke · E switch · R cycle · G goalie · C camera · P pause</div>
   </div>
 
   <!-- ===================== PAUSE ===================== -->

@@ -50,6 +50,7 @@ export class Input {
       stopPressed: this.hit('KeyQ'),
       switchPressed: this.hit('KeyE', 'Tab'),
       goaliePressed: this.hit('KeyG'),
+      cyclePressed: this.hit('KeyR'),
       cameraPressed: this.hit('KeyC'),
       pausePressed: this.hit('KeyP', 'Escape'),
       anyPressed: this.pressed.size > 0,
@@ -77,6 +78,7 @@ export class Input {
       s.stopPressed ||= edge(1);
       s.switchPressed ||= edge(3);
       s.goaliePressed ||= edge(8);
+      s.cyclePressed ||= edge(15) || edge(14);
       s.cameraPressed ||= edge(13);
       s.pausePressed ||= edge(9);
       s.anyPressed ||= pad.buttons.some((x, i) => x.pressed && !this.padPrev[i]);

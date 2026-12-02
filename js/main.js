@@ -5,6 +5,9 @@ import { Game } from './game.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
 import { Party, Directory, detectLan, lanInfo, warmUp } from './net.js';
+import * as profile from './profile.js';
+import { STICKS, stickById } from './gear.js';
+import { DRILLS, drillById } from './drills.js';
 
 // ------------------------------------------------------------------ renderer & scene
 const canvas = document.getElementById('view');
@@ -62,7 +65,15 @@ arrow.rotation.x = Math.PI;
 arrow.position.y = 2.35;
 marker.add(ringMesh, arrow);
 scene.add(marker);
+// white ring under the teammate that E would switch to
+const nextRing = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.58, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }));
+nextRing.rotation.x = -Math.PI / 2;
+nextRing.position.y = 0.02;
+scene.add(nextRing);
 function updateMarker(t) {
+  const nt = game && !game.replica && game.state === 'play' && game.switchTarget();
+  nextRing.visible = !!nt;
+  if (nt) nextRing.position.set(nt.x, 0.02, nt.z);
   const c = game && game.controlled;
   marker.visible = !!(c && c.visible && game.state !== 'gameover');
   if (!marker.visible) return;
@@ -423,6 +434,7 @@ const hooks = {
     const so = g.soWinner !== undefined;
     const w = g.score[0] > g.score[1] || (g.settings.mode === 'shootout' && g.soWinner === 0) ? 0 : 1;
     const youWin = w === g.userTeam;
+    const earned = recordResult(g, youWin ? 'win' : 'loss');
     $('sumTitle').textContent = (youWin ? 'VICTORY! ' : 'DEFEAT — ') + g.teams[w].name + ' win' + (g.period === 4 ? ' in OT' : so ? ' in a shootout' : '');
     $('sumScore').innerHTML = scoreHtml(g);
     let body = g.settings.mode === 'shootout' ? '' : goalLogHtml(g);
@@ -430,7 +442,7 @@ const hooks = {
       const r = g.so.results;
       body += `<div class="goal-log">Shootout: ${g.teams[0].short} ${r[0].map((x) => (x ? '●' : '○')).join(' ')} &nbsp; ${g.teams[1].short} ${r[1].map((x) => (x ? '●' : '○')).join(' ')}</div>`;
     }
-    $('sumBody').innerHTML = body + statsTable(g);
+    $('sumBody').innerHTML = body + statsTable(g) + `<p class="tok-pill" style="display:inline-block;margin-top:10px">+${earned} tokens · 🪙 ${profile.current().tokens}</p>`;
     const act = $('sumActions');
     act.innerHTML = '';
     const btn = (cls, text, fn) => {
@@ -449,7 +461,7 @@ const hooks = {
     } else {
       btn('big-btn', 'REMATCH', () => {
         $('summary').classList.add('hidden');
-        startGame();
+        startGame(lastExtra);
       });
       btn('ghost-btn', 'Main menu', quitToMenu);
     }
@@ -463,19 +475,26 @@ let game = null;
 let camMode = 0;
 const CAM_MODES = ['Broadcast', 'Behind the play', 'Overhead'];
 
-function startGame() {
+let lastExtra = {};
+function startGame(extra = {}) {
   audio.init();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   if (game) game.dispose();
+  if (!extra || extra instanceof Event) extra = {};
+  lastExtra = extra;
   const s = {
     ...settings,
     offside: $('rOffside').checked,
     icing: $('rIcing').checked,
     penalties: $('rPenalties').checked,
     autoSwitch: $('rAutoSwitch').checked,
+    ...extra,
   };
+  s.humans = [{ id: 'local', name: profile.current().name, team: 0, pos: s.position, stick: profile.myStick() }];
+  if (s.mode === 'training') s.autoSwitch = false;
   game = new Game(scene, s, hooks);
-  $('menu').classList.add('hidden');
+  recorded = false;
+  for (const id of ['menu', 'train', 'shop', 'boards', 'account']) $(id).classList.add('hidden');
   $('summary').classList.add('hidden');
   $('hud').classList.remove('hidden');
   game.start();
@@ -483,14 +502,236 @@ function startGame() {
 }
 function quitToMenu() {
   if (party && party.active) return leaveParty();
-  if (game) game.dispose();
+  const wasTraining = game && game.training;
+  if (game) {
+    recordResult(game, null);
+    game.dispose();
+  }
   game = null;
+  profile.flushTime();
   $('pause').classList.add('hidden');
   $('summary').classList.add('hidden');
   $('hud').classList.add('hidden');
-  $('menu').classList.remove('hidden');
+  if (wasTraining) openPanel('train');
+  else $('menu').classList.remove('hidden');
 }
-$('startBtn').onclick = startGame;
+$('startBtn').onclick = () => startGame();
+
+// ------------------------------------------------------------------ career: accounts, tokens, drills, shop, boards
+let recorded = false;
+// what the local human did this game goes into their account (once per game)
+function recordResult(g, result) {
+  if (!g || recorded || g.training) return 0;
+  recorded = true;
+  const h = g.local;
+  const st = (h && h.stats) || {};
+  return profile.recordGame({ goals: st.g, assists: st.a, shots: st.sog, saves: Math.max(0, (st.sa || 0) - (st.ga || 0)), hits: st.hits, result });
+}
+
+function openPanel(id) {
+  for (const o of ['menu', 'train', 'shop', 'boards', 'account']) $(o).classList.toggle('hidden', o !== id);
+  if (id === 'train') renderTraining();
+  if (id === 'shop') renderShop();
+  if (id === 'boards') renderBoards();
+  if (id === 'account') renderAccount();
+}
+document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => openPanel('menu')));
+$('trainBtn').onclick = () => openPanel('train');
+$('shopBtn').onclick = () => openPanel('shop');
+$('boardsBtn').onclick = () => openPanel('boards');
+$('acctChip').onclick = () => openPanel('account');
+
+function refreshAccount() {
+  const a = profile.current();
+  $('acctName').textContent = a.name;
+  $('acctTokens').textContent = a.tokens;
+  $('acctAction').textContent = profile.isGuest() ? 'Sign in' : 'Account';
+  document.querySelectorAll('.tokCount').forEach((e) => (e.textContent = a.tokens));
+  if (!$('pName').value && !profile.isGuest()) $('pName').value = a.name;
+}
+profile.onChange(refreshAccount);
+refreshAccount();
+
+const fmtTime = (sec) => {
+  sec = Math.round(sec || 0);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m}m ${sec % 60}s`;
+};
+
+// account panel
+let acctMode = 'up';
+document.querySelectorAll('#acctTabs button').forEach((b) => {
+  b.onclick = () => {
+    acctMode = b.dataset.v;
+    renderAccount();
+  };
+});
+function renderAccount() {
+  const guest = profile.isGuest();
+  $('acctForms').classList.toggle('hidden', !guest);
+  $('acctView').classList.toggle('hidden', guest);
+  $('aStatus').textContent = '';
+  if (guest) {
+    document.querySelectorAll('#acctTabs button').forEach((b) => b.classList.toggle('on', b.dataset.v === acctMode));
+    $('aNameRow').classList.toggle('hidden', acctMode !== 'up');
+    $('aGo').textContent = acctMode === 'up' ? 'CREATE ACCOUNT' : 'SIGN IN';
+    $('aPass').autocomplete = acctMode === 'up' ? 'new-password' : 'current-password';
+    return;
+  }
+  const a = profile.current();
+  $('avName').textContent = a.name;
+  $('avEmail').textContent = a.email;
+  const s = a.stats;
+  const tiles = [
+    ['🪙 Tokens', a.tokens], ['Time played', fmtTime(s.time)], ['Games', s.games], ['Wins', s.wins],
+    ['Goals', s.goals], ['Assists', s.assists], ['Points', s.goals + s.assists], ['Shots', s.shots],
+    ['Saves', s.saves], ['Hits', s.hits], ['Drills run', s.drills], ['Gold medals', s.golds],
+  ];
+  $('avStats').innerHTML = tiles.map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('');
+}
+$('aGo').onclick = async () => {
+  const st = $('aStatus');
+  st.classList.remove('err');
+  st.textContent = acctMode === 'up' ? 'Creating your account…' : 'Signing in…';
+  try {
+    if (acctMode === 'up') await profile.signUp($('aEmail').value, $('aName').value, $('aPass').value);
+    else await profile.signIn($('aEmail').value, $('aPass').value);
+    $('aPass').value = '';
+    renderAccount();
+  } catch (e) {
+    st.classList.add('err');
+    st.textContent = e.message || String(e);
+  }
+};
+$('aPass').addEventListener('keydown', (e) => e.key === 'Enter' && $('aGo').click());
+$('aOut').onclick = () => {
+  profile.signOut();
+  acctMode = 'in';
+  renderAccount();
+};
+$('aRename').onclick = () => {
+  const n = prompt('New player name', profile.current().name);
+  if (n) profile.rename(n);
+  renderAccount();
+};
+
+// training center
+const medalDot = (m) => `<span class="medal m${m}"></span>`;
+function renderTraining() {
+  refreshAccount();
+  const a = profile.current();
+  const free = [
+    { key: 'freeC', icon: '🏒', name: 'Free Practice: Shooter', kind: 'Practice', desc: 'You against the goalie with unlimited pucks. No clock, no score to beat.', start: { mode: 'training', drill: null, position: 'C' } },
+    { key: 'freeG', icon: '🥅', name: 'Free Practice: Goalie', kind: 'Practice', desc: 'You in net against a bot shooter that keeps coming. Tracks your save %.', start: { mode: 'training', drill: null, position: 'G' } },
+  ];
+  const cards = DRILLS.map((d) => {
+    const r = a.drills[d.id] || { best: 0, medal: 0 };
+    return `<button class="drill" data-drill="${d.id}">
+      <div class="d-kind">${d.kind}</div>
+      <div class="d-top"><span class="ic">${d.icon}</span>${d.name}</div>
+      <p>${d.desc}</p>
+      <div class="d-foot"><span>${medalDot(r.medal)}Best ${r.best || '—'}</span><span>${medalDot(1)}${d.medals[0]} ${medalDot(2)}${d.medals[1]} ${medalDot(3)}${d.medals[2]}</span></div>
+    </button>`;
+  });
+  const fcards = free.map((f) => `<button class="drill" data-free="${f.key}"><div class="d-kind">${f.kind}</div><div class="d-top"><span class="ic">${f.icon}</span>${f.name}</div><p>${f.desc}</p></button>`);
+  $('drillGrid').innerHTML = cards.join('') + fcards.join('');
+  $('drillGrid').querySelectorAll('[data-drill]').forEach((b) => (b.onclick = () => startGame({ mode: 'training', drill: b.dataset.drill, position: drillById(b.dataset.drill).id === 'barrage' ? 'G' : 'C' })));
+  $('drillGrid').querySelectorAll('[data-free]').forEach((b) => (b.onclick = () => startGame(free.find((f) => f.key === b.dataset.free).start)));
+}
+
+// stick shop
+const cssHex = (n) => '#' + n.toString(16).padStart(6, '0');
+function stickSvg(st) {
+  return `<svg viewBox="0 0 240 64"><g transform="rotate(-8 120 32)">
+    <rect x="8" y="26" width="168" height="9" rx="3" fill="${cssHex(st.shaft)}" stroke="#000" stroke-opacity=".5"/>
+    <rect x="8" y="25" width="26" height="11" rx="3" fill="${cssHex(st.knob)}"/>
+    <rect x="86" y="26" width="40" height="9" fill="${cssHex(st.accent)}"/>
+    <path d="M170 27 L200 33 Q206 34 206 40 L206 44 L176 36 Z" fill="${cssHex(st.blade)}"/>
+    <path d="M196 38 Q228 40 232 48 Q232 56 222 56 L198 54 Q192 50 196 38 Z" fill="${cssHex(st.blade)}" stroke="#000" stroke-opacity=".5"/>
+    <path d="M202 42 Q222 44 226 50 L224 52 L203 51 Z" fill="${cssHex(st.tape)}"/>
+  </g></svg>`;
+}
+function renderShop(msg = '') {
+  refreshAccount();
+  const a = profile.current();
+  $('stickGrid').innerHTML = STICKS.map((st) => {
+    const own = a.owned.includes(st.id);
+    const eq = a.stick === st.id;
+    const btn = eq ? '<button disabled>Equipped</button>' : own ? `<button data-eq="${st.id}">Equip</button>` : `<button class="buy" data-buy="${st.id}" ${a.tokens < st.price ? 'disabled' : ''}>Buy · 🪙 ${st.price}</button>`;
+    return `<div class="stick${eq ? ' eq' : ''}">${stickSvg(st)}<div class="s-row"><span>${st.name}</span>${btn}</div></div>`;
+  }).join('');
+  $('shopStatus').textContent = msg;
+  $('stickGrid').querySelectorAll('[data-buy]').forEach((b) => {
+    b.onclick = () => {
+      const st = stickById(b.dataset.buy);
+      if (profile.buy(st.id)) {
+        audio.play('goal', { home: true });
+        renderShop(`You bought the ${st.name}! It's on your stick now.`);
+      } else renderShop('Not enough tokens yet.');
+    };
+  });
+  $('stickGrid').querySelectorAll('[data-eq]').forEach((b) => {
+    b.onclick = () => {
+      profile.equip(b.dataset.eq);
+      renderShop(`${stickById(b.dataset.eq).name} equipped.`);
+    };
+  });
+}
+
+// leaderboards
+const BOARDS = [
+  ['time', 'Time played', fmtTime], ['goals', 'Goals'], ['assists', 'Assists'], ['points', 'Points'], ['shots', 'Shots'],
+  ['saves', 'Saves'], ['hits', 'Hits'], ['wins', 'Wins'], ['games', 'Games'], ['golds', 'Gold medals'], ['earned', 'Tokens earned'],
+  ...DRILLS.map((d) => ['drill:' + d.id, d.name]),
+];
+let boardKey = 'time';
+function renderBoards() {
+  $('boardTabs').innerHTML = BOARDS.map(([k, n]) => `<button data-k="${k}" class="${k === boardKey ? 'on' : ''}">${n}</button>`).join('');
+  $('boardTabs').querySelectorAll('button').forEach((b) => (b.onclick = () => {
+    boardKey = b.dataset.k;
+    renderBoards();
+  }));
+  const def = BOARDS.find((b) => b[0] === boardKey);
+  const f = def[2] || ((v) => v);
+  $('boardCol').textContent = def[1];
+  const rows = profile.leaderboard(boardKey);
+  $('boardRows').innerHTML = rows.length
+    ? rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}"><td>${i + 1}</td><td>${escapeHtml(r.name)}${r.guest ? ' <span class="small">(guest)</span>' : ''}${r.me ? ' ★' : ''}</td><td>${f(r.value)}</td></tr>`).join('')
+    : '<tr><td colspan="3">No one yet — go play!</td></tr>';
+}
+function escapeHtml(t) {
+  return String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+// end of a drill
+function drillDone(d) {
+  if (!game || game.drill !== d) return;
+  const r = profile.recordDrill(d.def.id, d.score, d.medal);
+  const names = ['No medal', 'Bronze', 'Silver', 'Gold'];
+  const icons = ['🏒', '🥉', '🥈', '🥇'];
+  $('sumTitle').textContent = d.def.name;
+  $('sumScore').innerHTML = '';
+  $('sumBody').innerHTML = `<div class="drill-result"><div class="medal-big">${icons[d.medal]}</div>
+    <div class="score">${d.score}</div>
+    <p><b>${names[d.medal]}</b>${r.upgraded ? ' — new medal!' : ''}${r.newBest ? ' · New personal best!' : ` · Best ${r.best}`}</p>
+    <p class="small">${medalDot(1)}${d.def.medals[0]} &nbsp; ${medalDot(2)}${d.def.medals[1]} &nbsp; ${medalDot(3)}${d.def.medals[2]}</p>
+    <p class="tok-pill" style="display:inline-block">+${r.tokens} tokens · 🪙 ${profile.current().tokens}</p></div>`;
+  const act = $('sumActions');
+  act.innerHTML = '';
+  const btn = (cls, text, fn) => {
+    const b = document.createElement('button');
+    b.className = cls;
+    b.textContent = text;
+    b.onclick = fn;
+    act.appendChild(b);
+  };
+  btn('big-btn', 'TRY AGAIN', () => startGame(lastExtra));
+  btn('ghost-btn', 'Training Center', quitToMenu);
+  continueFn = () => startGame(lastExtra);
+  $('summary').classList.remove('hidden');
+}
+hooks.drillDone = drillDone;
 $('resumeBtn').onclick = () => togglePause(false);
 $('quitBtn').onclick = quitToMenu;
 
@@ -522,7 +763,7 @@ let netSendT = 0;
 let inputSendT = 0;
 let heldPresses = {};
 const quietHooks = { message() {}, sound() {}, fx() {}, intermission() {}, gameOver() {} };
-const PRESS_KEYS = ['shootPressed', 'passPressed', 'stopPressed', 'switchPressed', 'goaliePressed'];
+const PRESS_KEYS = ['shootPressed', 'passPressed', 'stopPressed', 'switchPressed', 'goaliePressed', 'cyclePressed'];
 
 try {
   $('pName').value = localStorage.getItem('puckbros-name') || '';
@@ -675,8 +916,12 @@ function setStatus(id, text, err = false) {
   $(id).classList.toggle('err', !!err);
 }
 
+function withStick(p) {
+  p.stick = profile.current().stick;
+  return p;
+}
 function makeParty() {
-  return new Party({
+  return withStick(new Party({
     lobby: () => renderLobby(),
     start: (s) => guestStart(s),
     snap: (d, ev) => {
@@ -734,7 +979,7 @@ function makeParty() {
       setStatus('pStatus', why, true);
     },
     error: (e) => console.warn('party error', e),
-  });
+  }));
 }
 
 function disposeGame() {
@@ -943,7 +1188,7 @@ function hostStart() {
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   const s = currentSettings();
   const positions = POSITIONS[s.mode];
-  const humans = party.members.map((m) => ({ id: m.id, name: m.name, team: m.team, pos: positions.some(([v]) => v === m.pos) ? m.pos : positions[0][0] }));
+  const humans = party.members.map((m) => ({ id: m.id, name: m.name, team: m.team, pos: positions.some(([v]) => v === m.pos) ? m.pos : positions[0][0], stick: stickById(m.stick) }));
   disposeGame();
   game = new Game(scene, { ...s, online: true, humans, localId: 'host' }, hostHooks);
   party.inGame = true;
@@ -1050,8 +1295,10 @@ function updateCamera(dt) {
   } else {
     const p = game.puck;
     const c = game.controlled;
-    const fxp = c && c.visible ? p.x * 0.65 + c.x * 0.35 : p.x;
-    const fzp = c && c.visible ? p.z * 0.65 + c.z * 0.35 : p.z;
+    // drills without a puck in play (speed lap) follow the skater instead
+    const pw = game.drill && game.drill.noPuck ? 0 : 0.65;
+    const fxp = c && c.visible ? p.x * pw + c.x * (1 - pw) : p.x;
+    const fzp = c && c.visible ? p.z * pw + c.z * (1 - pw) : p.z;
     const so = game.state.startsWith('so_');
     let mode = camMode;
     if (so) mode = 1;
@@ -1152,8 +1399,34 @@ function setText(id, v) {
     $(id).textContent = v;
   }
 }
+let lastCtl = null;
+let toastT = 0;
 function updateHUD(g) {
   const h = g.hud();
+  // drills get their own panel instead of the scoreboard
+  const d = g.drill;
+  $('drillHud').classList.toggle('hidden', !d);
+  $('scorebug').classList.toggle('hidden', !!d);
+  $('subbug').classList.toggle('hidden', !!d);
+  if (d) {
+    const dh = d.hud();
+    const el = $('drillHud');
+    el.querySelector('.dh-title').textContent = dh.title;
+    el.querySelector('.dh-time').textContent = '⏱ ' + dh.time;
+    el.querySelector('.dh-score').textContent = dh.score + ' pts';
+    el.querySelector('.dh-info').textContent = dh.info;
+    el.querySelector('.dh-medals').innerHTML = `🥉 ${dh.medals[0]} · 🥈 ${dh.medals[1]} · 🥇 ${dh.medals[2]}`;
+  }
+  // FIFA-style switch: say who you have now
+  const nowCtl = g.controlled;
+  if (nowCtl !== lastCtl) {
+    if (nowCtl && lastCtl && !g.training) {
+      $('switchToast').textContent = nowCtl.isGoalie ? `🎮 Now controlling: Goalie ${nowCtl.name}` : `🎮 Now controlling: #${nowCtl.number} ${nowCtl.name} (${nowCtl.role})`;
+      $('switchToast').classList.remove('hidden');
+      toastT = 1.6;
+    }
+    lastCtl = nowCtl;
+  }
   const home = $('hudHome');
   const away = $('hudAway');
   home.querySelector('.abbr').textContent = h.teams[0].short;
@@ -1263,6 +1536,11 @@ function frame(now) {
     msgTimer -= dt;
     if (msgTimer <= 0) $('msg').classList.remove('show');
   }
+  if (toastT > 0) {
+    toastT -= dt;
+    if (toastT <= 0) $('switchToast').classList.add('hidden');
+  }
+  if (game && !game.paused && !pauseOpen && game.state !== 'gameover' && game.state !== 'drill_done' && game.state !== 'intermission') profile.addTime(dt);
   updateParticles(dt);
   updateMarker(now / 1000);
   updateAimTarget(now / 1000);
