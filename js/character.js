@@ -187,34 +187,42 @@ function buildHead(team, goalie) {
     for (const sd of [-1, 1]) {
       const bolt = new THREE.Mesh(SPHERE, metal);
       bolt.scale.setScalar(0.017);
-      bolt.position.set(sd * 0.06, 0.115, 0.205);
+      bolt.position.set(sd * 0.06, 0.115, 0.198);
       head.add(bolt);
     }
     // silver cage: top rail with a bracket, oval bars round the opening,
     // a centre post and a lower rail that wraps the chin
     const cage = toon(0xb9c2cb);
-    for (const [y, r, arc] of [[0.09, 0.235, 1.7], [-0.095, 0.235, 1.55]]) {
+    for (const [y, r, arc] of [[0.09, 0.214, 1.75], [-0.095, 0.218, 1.6]]) {
       const bar = frontArc(r, 0.008, arc, cage);
       bar.position.set(0, y, -0.01);
       head.add(bar);
     }
     // the big oval round the eye opening and a smaller curve under it
-    for (const [y, rx, ry] of [[0.0, 0.13, 0.075], [-0.04, 0.085, 0.04]]) {
-      const oval = new THREE.Mesh(new THREE.TorusGeometry(1, 0.008 / rx, 6, 36), cage);
+    for (const [y, rx, ry, z] of [[0.0, 0.125, 0.072, 0.214], [-0.045, 0.08, 0.038, 0.22]]) {
+      // bend the ring back so it follows the curve of the shell
+      const og = new THREE.TorusGeometry(1, 0.008 / rx, 6, 36);
+      const pos = og.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i) * rx;
+        pos.setZ(i, pos.getZ(i) - (x * x) / 0.43 / rx);
+      }
+      og.computeVertexNormals();
+      const oval = new THREE.Mesh(og, cage);
       oval.scale.set(rx, ry, rx);
-      oval.position.set(0, y, 0.245);
-      oval.rotation.x = -0.1;
+      oval.position.set(0, y, z);
+      oval.rotation.x = -0.05;
       head.add(oval);
     }
-    const bracket = frontArc(0.24, 0.007, 0.5, cage);
+    const bracket = frontArc(0.216, 0.007, 0.5, cage);
     bracket.position.set(0, 0.075, -0.01);
     head.add(bracket);
     const post = new THREE.Mesh(CYL, cage);
     post.scale.set(0.008, 0.2, 0.008);
-    post.position.set(0, 0.0, 0.25);
+    post.position.set(0, 0.0, 0.217);
     head.add(post);
     for (const sd of [-1, 1]) {
-      for (const [x, z] of [[0.13, 0.205], [0.2, 0.11]]) {
+      for (const [x, z] of [[0.125, 0.172], [0.185, 0.085]]) {
         const side = new THREE.Mesh(CYL, cage);
         side.scale.set(0.008, 0.19, 0.008);
         side.position.set(sd * x, 0.0, z);
@@ -589,9 +597,6 @@ export function createGoalieModel(team) {
   const gcollar = part(CYL, toon(team.trim), 0.14, 0.06, 0.12, 1.1);
   gcollar.position.set(0, 0.84, 0.03);
   pelvis.add(gcollar);
-  const neckGuard = part(SPHERE, padM, 0.08, 0.055, 0.03);
-  neckGuard.position.set(0, 0.76, 0.24);
-  pelvis.add(neckGuard);
   for (const s of [-1, 1]) {
     // stacked shoulder floaters
     const sh = part(SPHERE, jersey, 0.16, 0.11, 0.16);
@@ -752,7 +757,8 @@ export function createGoalieModel(team) {
       const hipH = lerp(0.72, 0.4, b);
       pelvis.position.set(0, hipH, -0.02);
       pelvis.rotation.x = lerp(0.3, 0.12, b);
-      head.position.set(0, 0.95, 0.02);
+      head.position.set(0, 0.9, 0.03);
+      head.scale.setScalar(0.74);
       head.rotation.x = -0.3;
 
       const toRoot = (out, x, y, z) => {
