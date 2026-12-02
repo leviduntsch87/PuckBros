@@ -478,3 +478,187 @@ export function relayPublish(topic, obj) {
 export function relayConnected() {
   return hub.anyReady();
 }
+
+// ------------------------------------------------------------ tunnel: game data over the brokers
+// A direct WebRTC link between players is fastest, but some networks (school Wi-Fi,
+// strict routers, phone hotspots) block it. A tunnel carries the same party
+// messages over the brokers instead, so anyone who can reach the matchmaking can
+// also play. It looks like a PeerJS DataConnection to the party code.
+const TUN = 'puckbros/v1/t/';
+const LIVE_TIMEOUT = 15000;
+
+class TunnelConn {
+  constructor(code, peerId, inbox, outbox, role) {
+    this.code = code;
+    this.peer = peerId; // the other side's id (host side) / our id (guest side)
+    this.inbox = inbox;
+    this.outbox = outbox;
+    this.role = role;
+    this.open = false;
+    this.tunnel = true;
+    this.handlers = { open: [], data: [], close: [], error: [] };
+    this.outSeq = 0;
+    this.next = -1;
+    this.held = new Map();
+    this.holdTimer = null;
+    this.lastHeard = Date.now();
+    this.nonce = rnd(8);
+    this.pendingSnap = null;
+    this.snapTimer = null;
+  }
+  on(ev, fn) {
+    (this.handlers[ev] || (this.handlers[ev] = [])).push(fn);
+    if (ev === 'open' && this.open) setTimeout(() => fn(), 0);
+  }
+  fire(ev, x) {
+    for (const fn of this.handlers[ev] || []) fn(x);
+  }
+  raw(obj) {
+    hub.publish(this.outbox, { ...obj, from: this.role === 'host' ? 'host' : this.peer, to: this.role === 'host' ? this.peer : 'host', n: this.nonce });
+  }
+  send(msg) {
+    if (!this.open) return;
+    // frequent snapshots / inputs: only the latest matters, so send at most ~12 a second
+    if (msg && (msg.t === 's' || msg.t === 'i')) {
+      // keep what the skipped messages carried: game events and button presses
+      const old = this.pendingSnap;
+      if (old && old.t === msg.t) {
+        if (msg.t === 's') msg = { ...msg, ev: [...(old.ev || []), ...(msg.ev || [])] };
+        else {
+          const u = { ...msg.u };
+          for (const k of Object.keys(old.u || {})) if (k.endsWith('Pressed') && old.u[k]) u[k] = true;
+          msg = { ...msg, u };
+        }
+      }
+      this.pendingSnap = msg;
+      if (this.snapTimer) return;
+      this.snapTimer = setTimeout(() => {
+        this.snapTimer = null;
+        const m = this.pendingSnap;
+        this.pendingSnap = null;
+        if (m && this.open) this.raw({ k: 'd', s: this.outSeq++, d: m });
+      }, 80);
+      return;
+    }
+    this.raw({ k: 'd', s: this.outSeq++, d: msg });
+  }
+  got(m) {
+    this.lastHeard = Date.now();
+    if (m.k !== 'd') return;
+    if (this.next < 0) this.next = m.s;
+    if (m.s < this.next) return;
+    this.held.set(m.s, m.d);
+    const flush = () => {
+      while (this.held.has(this.next)) {
+        const d = this.held.get(this.next);
+        this.held.delete(this.next);
+        this.next++;
+        this.fire('data', d);
+      }
+    };
+    flush();
+    clearTimeout(this.holdTimer);
+    if (this.held.size) {
+      this.holdTimer = setTimeout(() => {
+        this.next = Math.min(...this.held.keys());
+        flush();
+      }, 700);
+    }
+  }
+  setOpen() {
+    if (this.open) return;
+    this.open = true;
+    this.lastHeard = Date.now();
+    this.ping = setInterval(() => {
+      if (!this.open) return;
+      this.raw({ k: 'ping' });
+      if (Date.now() - this.lastHeard > LIVE_TIMEOUT) this.close();
+    }, 3000);
+    this.fire('open');
+  }
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    const was = this.open;
+    this.open = false;
+    clearInterval(this.ping);
+    clearTimeout(this.holdTimer);
+    clearTimeout(this.snapTimer);
+    try {
+      this.raw({ k: 'bye' });
+    } catch (e) {
+      /* ignore */
+    }
+    if (this.onClosed) this.onClosed();
+    if (was || this.role === 'host') this.fire('close');
+  }
+}
+
+// host: accept tunnel guests for a party code
+export function tunnelHost(code, onConn) {
+  installRelay();
+  const inbox = TUN + code.toLowerCase();
+  const conns = new Map();
+  const fn = (m) => {
+    if (!m || typeof m.from !== 'string' || m.to !== 'host' || m.from === 'host') return;
+    let c = conns.get(m.from);
+    if (m.k === 'syn') {
+      if (c && c.nonceOther !== m.n) {
+        // the guest restarted: drop the old link
+        c.close();
+        c = null;
+      }
+      if (!c) {
+        c = new TunnelConn(code, m.from, inbox, inbox + '/' + m.from, 'host');
+        c.nonceOther = m.n;
+        c.onClosed = () => conns.get(m.from) === c && conns.delete(m.from);
+        conns.set(m.from, c);
+        onConn(c);
+        c.setOpen();
+      }
+      c.raw({ k: 'ack' });
+      c.lastHeard = Date.now();
+      return;
+    }
+    if (!c) return;
+    if (m.k === 'bye') c.close();
+    else c.got(m);
+  };
+  hub.on(inbox, fn);
+  return {
+    close() {
+      hub.off(inbox, fn);
+      for (const c of [...conns.values()]) c.close();
+      conns.clear();
+    },
+  };
+}
+
+// guest: open a tunnel to the party's host
+export function tunnelConnect(code, myId) {
+  installRelay();
+  const hostInbox = TUN + code.toLowerCase();
+  const mine = hostInbox + '/' + myId;
+  const c = new TunnelConn(code, myId, mine, hostInbox, 'guest');
+  const fn = (m) => {
+    if (!m || m.from !== 'host' || m.to !== myId) return;
+    if (m.k === 'ack') {
+      if (!c.open && !c.closed) {
+        clearInterval(syn);
+        c.setOpen();
+      }
+      c.lastHeard = Date.now();
+    } else if (m.k === 'bye') c.close();
+    else c.got(m);
+  };
+  hub.on(mine, fn);
+  // keep knocking until the host answers (our subscription may take a moment)
+  const knock = () => !c.open && !c.closed && c.raw({ k: 'syn' });
+  const syn = setInterval(knock, 1000);
+  setTimeout(knock, 300);
+  c.onClosed = () => {
+    clearInterval(syn);
+    hub.off(mine, fn);
+  };
+  return c;
+}

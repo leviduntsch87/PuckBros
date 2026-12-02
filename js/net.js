@@ -2,7 +2,7 @@
 // game and streams it to everyone else. Guests only send their controller input.
 // Empty spots on both teams are played by bots.
 
-import { RELAY_HOST, installRelay, warmRelay, LIST_TOPIC, relaySubscribe, relayUnsubscribe, relayPublish, relayConnected } from './relay.js';
+import { RELAY_HOST, installRelay, warmRelay, LIST_TOPIC, relaySubscribe, relayUnsubscribe, relayPublish, relayConnected, tunnelHost, tunnelConnect } from './relay.js';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ID_PREFIX = 'puckbros-party-';
@@ -93,7 +93,7 @@ export class Party {
   }
 
   get active() {
-    return !!this.peer;
+    return !!this.peer || !!this.joined;
   }
 
   // ---------------------------------------------------------------- host
@@ -105,6 +105,8 @@ export class Party {
         // also listen on the backup server, so friends whose network blocks the
         // brokers can still reach this party
         if (mode === 'relay') this.listenBackup(code);
+        // and through the brokers, for guests whose network blocks direct links
+        if (mode !== 'lan') this.tunnel = tunnelHost(code, (conn) => this.onGuest(conn));
         return code;
       } catch (e) {
         last = e;
@@ -173,13 +175,24 @@ export class Party {
   onGuest(conn) {
     conn.on('open', () => {
       conn.on('data', (msg) => this.onHostData(conn, msg));
-      conn.on('close', () => this.dropGuest(conn.peer));
-      conn.on('error', () => this.dropGuest(conn.peer));
+      conn.on('close', () => this.dropGuest(conn.peer, conn));
+      conn.on('error', () => this.dropGuest(conn.peer, conn));
     });
   }
 
   onHostData(conn, msg) {
     const id = conn.peer;
+    if (msg.t === 'hello' && this.conns.has(id)) {
+      // a guest already here found a better route (direct link instead of the tunnel)
+      const old = this.conns.get(id);
+      if (old !== conn) {
+        this.conns.set(id, conn);
+        if (old.tunnel) old.close();
+      }
+      conn.send({ t: 'up' });
+      return;
+    }
+    if (this.conns.get(id) && this.conns.get(id) !== conn) return; // stale route
     if (msg.t === 'hello') {
       if (this.inGame) return conn.send({ t: 'deny', why: 'That game has already started. Ask the host to go back to the lobby.' });
       if (this.locked) return conn.send({ t: 'deny', why: 'That party is locked.' });
@@ -201,8 +214,9 @@ export class Party {
     }
   }
 
-  dropGuest(id) {
+  dropGuest(id, conn) {
     if (!this.conns.has(id)) return;
+    if (conn && this.conns.get(id) !== conn) return; // an old route closing
     this.conns.delete(id);
     const m = this.members.find((x) => x.id === id);
     this.members = this.members.filter((x) => x.id !== id);
@@ -268,23 +282,98 @@ export class Party {
   }
 
   // ---------------------------------------------------------------- guest
-  async join(code, name) {
-    let last = null;
-    let missing = 0;
-    const list = modes();
-    for (const mode of list) {
-      try {
-        await this.joinOn(mode, code, name, 25000);
-        return;
-      } catch (e) {
-        if (e.final) throw e; // the host answered and said no
-        if (e.missing) missing++;
-        last = e;
-      }
-    }
-    // a server we reached said nobody has that code
-    if (missing > 0) throw new Error('No party with that code.');
-    throw last && !last.missing ? last : new Error("Couldn't reach that party. Check the code and try again.");
+  // Two routes are tried at once: a direct WebRTC link (fastest) and a tunnel through
+  // the brokers (works on networks that block direct links). Whichever answers first
+  // is used; if the direct link opens later, the party moves over to it.
+  join(code, name) {
+    if (lanInfo) return this.joinOn('lan', code, name, 25000);
+    return new Promise((resolve, reject) => {
+      const id = randomId();
+      const hello = { t: 'hello', name, stick: this.stick || 'classic' };
+      let settled = false;
+      let missingTimer = null;
+      const peers = [];
+      this.peers = peers;
+      const fail = (why, extra) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearTimeout(missingTimer);
+        tun.close();
+        for (const p of peers) p.destroy();
+        reject(Object.assign(new Error(why), extra || {}));
+      };
+      const timer = setTimeout(() => fail("Couldn't reach that party. Check the code and try again."), 30000);
+      const win = (conn, peer) => {
+        settled = true;
+        clearTimeout(timer);
+        clearTimeout(missingTimer);
+        this.joined = true;
+        this.isHost = false;
+        this.code = code.toUpperCase();
+        this.myId = id;
+        this.hostConn = conn;
+        this.peer = peer || null;
+        this.mode = conn.tunnel ? 'tunnel' : 'direct';
+        resolve();
+      };
+      const onData = (conn, peer, msg) => {
+        if (msg.t === 'deny') return fail(msg.why, { final: true });
+        if (!settled) {
+          if (msg.t === 'lobby') win(conn, peer);
+          else return;
+        } else if (!conn.tunnel && this.hostConn && this.hostConn.tunnel && this.joined) {
+          // the direct link came up: switch to it and close the tunnel
+          const old = this.hostConn;
+          this.hostConn = conn;
+          this.peer = peer;
+          this.mode = 'direct';
+          old.close();
+        }
+        if (this.hostConn === conn) this.onGuestData(msg);
+      };
+      const onClose = (conn) => {
+        if (settled && this.joined && this.hostConn === conn) {
+          this.h.closed && this.h.closed(this.kickedOut ? 'The host removed you from the party.' : 'The host left the party.');
+          this.leave();
+        }
+      };
+      // route 1: tunnel
+      const tun = tunnelConnect(code, id);
+      this.tun = tun;
+      tun.on('open', () => tun.send(hello));
+      tun.on('data', (msg) => onData(tun, null, msg));
+      tun.on('close', () => onClose(tun));
+      // route 2: direct link, matchmaking through the brokers, then the PeerJS server
+      const list = modes();
+      const direct = (k) => {
+        if (k >= list.length || (settled && !this.joined)) return;
+        const mode = list[k];
+        const peer = new window.Peer(id, peerOptions(mode));
+        peers.push(peer);
+        let opened = false;
+        peer.on('error', (e) => {
+          if (e.type === 'peer-unavailable') {
+            // nobody with that code on this server; the tunnel gets a few seconds to answer
+            if (!settled && !missingTimer) missingTimer = setTimeout(() => fail('No party with that code.', { missing: true }), 9000);
+            return;
+          }
+          if (!opened) {
+            if (mode === 'relay' && NET_ERRORS.includes(e.type)) relayFailed();
+            peer.destroy();
+            direct(k + 1);
+          } else if (this.peer === peer) this.h.error && this.h.error(e);
+        });
+        peer.on('open', () => {
+          opened = true;
+          const conn = peer.connect(ID_PREFIX + code.toLowerCase(), { reliable: true });
+          conn.on('open', () => conn.send(hello));
+          conn.on('data', (msg) => onData(conn, peer, msg));
+          conn.on('close', () => onClose(conn));
+        });
+      };
+      direct(0);
+    });
   }
 
   joinOn(mode, code, name, wait) {
@@ -301,10 +390,7 @@ export class Party {
       const timer = setTimeout(() => fail("Couldn't reach that party. Check the code and try again."), wait);
       peer.on('error', (e) => {
         if (e.type === 'peer-unavailable') fail('No party with that code.', { missing: true });
-        else if (!settled) {
-          if (mode === 'relay' && NET_ERRORS.includes(e.type)) relayFailed();
-          fail('Connection problem: ' + (e.type || e.message));
-        }
+        else if (!settled) fail('Connection problem: ' + (e.type || e.message));
         else if (this.peer === peer) this.h.error && this.h.error(e);
       });
       peer.on('open', (myId) => {
@@ -321,6 +407,7 @@ export class Party {
             settled = true;
             clearTimeout(timer);
             this.peer = peer;
+            this.joined = true;
             this.isHost = false;
             this.mode = mode;
             this.code = code.toUpperCase();
@@ -397,6 +484,13 @@ export class Party {
   leave() {
     const p = this.peer;
     this.peer = null;
+    this.joined = false;
+    if (this.tunnel) this.tunnel.close();
+    this.tunnel = null;
+    if (this.tun) this.tun.close();
+    this.tun = null;
+    for (const q of this.peers || []) if (q !== p && !q.destroyed) q.destroy();
+    this.peers = null;
     if (this.backup && !this.backup.destroyed) this.backup.destroy();
     this.backup = null;
     this.conns.clear();
