@@ -36,7 +36,9 @@ There is also free practice as a shooter (unlimited pucks against the goalie) or
 - **Accounts:** click the chip at the top of the menu to create an account with an email, player name and password. Accounts are saved in the browser on that device (passwords are stored hashed, never in plain text). Anything you earned as a Guest moves into your new account.
 - **Tokens:** you earn them from games (10 for playing, 20 more for a win, plus goals, assists, saves and hits) and from drill medals (new medals give a big bonus).
 - **Stick Shop:** spend tokens on stick designs (shaft, graphics, blade and tape colours). Your stick shows on your player, in online parties too.
-- **Leaderboards:** time played, goals, assists, points, shots, saves, hits, wins, games, gold medals, tokens earned and every drill's best score. They rank all the accounts on the device.
+- **Leaderboards:** time played, goals, assists, points, shots, saves, hits, wins, games, gold medals, tokens earned and every drill's best score. They rank **every player with an account, on any computer**, live. The home screen shows the top players for time played, goals, points, wins, saves and hits, with an Everyone / Friends switch. Guests only count on their own device.
+- **Friends:** the friends bar sits under the six tiles on the PLAY screen. Every account gets a 7-character friend code; share it, or type a friend's code and press ADD, or press **+ friend** next to anyone on a leaderboard. Each friend shows as online or "seen x ago", with their time played and goals.
+- **How it works:** each account has its own signing key, and the friend code is made from it. The game publishes a signed card (player name, stick and stats; never the email or password) on the same public message servers used for online parties, and every game listens for all cards. A card that isn't properly signed is ignored, and if someone overwrites a real card, the next game that sees it puts the genuine one back. Players can leave the public boards in Settings → Gameplay → "Show me on public leaderboards".
 
 ## Admin portal
 

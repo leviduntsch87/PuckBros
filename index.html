@@ -14,6 +14,7 @@
   <!-- ===================== TITLE SCREEN ===================== -->
   <div id="title" class="overlay title-screen">
     <button id="acctChip" class="acct-chip corner"><span id="acctName">Guest</span><span class="tok">🪙 <b id="acctTokens">0</b></span><span id="acctAction" class="small">Sign in</span></button>
+    <div class="title-wrap">
     <div class="title-main">
       <h1 class="logo big-logo"><span>PUCK</span> <span class="alt">BROS</span></h1>
       <p class="tag">3D arcade-sim hockey · real rink, real rules</p>
@@ -22,6 +23,16 @@
         <button id="settingsBtn" class="ghost-btn">⚙️ Settings</button>
         <button id="helpBtn" class="ghost-btn">📖 Controls &amp; Rules</button>
       </div>
+    </div>
+    <aside class="title-board" aria-label="Leaderboards">
+      <div class="tb-head">
+        <h2>🏆 Leaderboards</h2>
+        <div class="mini-seg" id="tbScope"><button data-v="all" class="on">Everyone</button><button data-v="friends">Friends</button></div>
+      </div>
+      <div class="tb-tabs" id="tbTabs" role="tablist"></div>
+      <ol class="tb-rows" id="tbRows"></ol>
+      <div class="tb-foot"><span class="small" id="tbCount"></span><button class="link-btn" id="tbAll">See all →</button></div>
+    </aside>
     </div>
   </div>
 
@@ -40,6 +51,18 @@
         <button id="trainBtn" class="hub-btn"><span>🏋️</span>Training Center<small>Drills &amp; medals</small></button>
         <button id="shopBtn" class="hub-btn"><span>🛒</span>Stick Shop<small>Spend your tokens</small></button>
         <button id="boardsBtn" class="hub-btn"><span>🏆</span>Leaderboards<small>Goals, time played…</small></button>
+      </div>
+      <div class="friend-bar" id="friendBar">
+        <div class="fb-head">
+          <h3>👋 Friends <span class="small" id="fbOnline"></span></h3>
+          <div class="fb-me" id="fbMe"></div>
+        </div>
+        <form class="fb-add" id="fbAdd" autocomplete="off">
+          <input id="fbCode" class="txt" maxlength="9" placeholder="Friend code, e.g. K7Q2MXA" aria-label="Friend code" spellcheck="false" />
+          <button class="big-btn small-big" type="submit">ADD</button>
+        </form>
+        <p id="fbStatus" class="status"></p>
+        <div class="fb-list" id="fbList"></div>
       </div>
     </div>
   </div>
@@ -123,6 +146,7 @@
       <div class="tabpane hidden" data-pane="play">
         <div class="set-list">
           <label class="set-row"><span><b>Follow your passes</b><small>Control jumps to the teammate you pass to.</small></span><input type="checkbox" id="sFollowPass" /></label>
+          <label class="set-row"><span><b>Show me on public leaderboards</b><small>Your player name and stats (never your email) are shown to everyone and to your friends. Needs an account.</small></span><input type="checkbox" id="sPublic" /></label>
           <label class="set-row"><span><b>Auto-switch to the puck carrier</b><small>Take over whichever teammate picks up the puck, and the center on face-offs.</small></span><input type="checkbox" id="rAutoSwitch" /></label>
         </div>
         <p class="small">The switch key only moves between skaters. Use the goalie key to jump into the net and back.</p>
@@ -150,7 +174,7 @@
           <button id="aGo" class="big-btn small-big">CREATE ACCOUNT</button>
           <button class="ghost-btn" data-close>Back</button>
         </div>
-        <p class="small">Accounts are saved in this browser on this device. Anything you earned as a Guest moves into a new account.<span id="aSyncNote" class="hidden"> Your player name, email and stats (not your password) are also shared with the game's admin.</span></p>
+        <p class="small">Accounts are saved in this browser on this device. Anything you earned as a Guest moves into a new account.<span id="aSyncNote" class="hidden"> Your player name, email and stats (not your password) are also shared with the game's admin.</span> Your player name and stats (never your email) show on the public leaderboards and to friends; you can turn that off in Settings → Gameplay.</p>
       </div>
       <div id="acctView" class="hidden">
         <h2 id="avName"></h2>
@@ -189,9 +213,10 @@
   <div id="boards" class="overlay hidden">
     <div class="menu-card wide-card">
       <div class="card-head"><button class="back-btn" data-close aria-label="Back">←</button><h2>Leaderboards</h2></div>
+      <div class="mini-seg" id="bScope"><button data-v="all" class="on">Everyone</button><button data-v="friends">Friends</button></div>
       <div class="seg board-tabs" id="boardTabs"></div>
       <table class="statgrid board"><thead><tr><th>#</th><th>Player</th><th id="boardCol">Value</th></tr></thead><tbody id="boardRows"></tbody></table>
-      <p class="small">Ranks every account on this device.</p>
+      <p class="small" id="bNote">Ranks every player online.</p>
     </div>
   </div>
 

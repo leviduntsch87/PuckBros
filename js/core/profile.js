@@ -40,6 +40,52 @@ function persist() {
   // copy the signed-in account to the owner's sheet (if set up in config.js)
   const id = currentId();
   if (id !== GUEST) syncAccount(id, db[id]);
+  saveListeners.forEach((f) => f(id, db[id]));
+}
+// social.js listens here to keep the public leaderboard card up to date
+const saveListeners = new Set();
+export const onSave = (f) => saveListeners.add(f);
+export const currentKey = () => currentId();
+export const GUEST_KEY = GUEST;
+// every account on this device: [[id, account], ...]
+// (reads the in-memory copy: reloading here could drop an account that's being saved right now)
+export function accounts() {
+  return Object.entries(db).map(([id, a]) => [id, fix(a)]);
+}
+// change a few fields of one account without counting it as a new save (no public re-send)
+export function patchAccount(id, fields) {
+  if (!db[id]) return;
+  Object.assign(db[id], fields);
+  try {
+    localStorage.setItem(KEY, JSON.stringify(db));
+  } catch {}
+  emit();
+}
+// ---- friends (kept per account; guests can have friends too)
+export function friends() {
+  return [...(current().friends || [])];
+}
+export function addFriend(code, name) {
+  const a = current();
+  a.friends = a.friends || [];
+  const f = a.friends.find((x) => x.code === code);
+  if (f) {
+    if (name) f.name = name;
+  } else a.friends.push({ code, name: name || '', added: Date.now() });
+  persist();
+  emit();
+}
+export function removeFriend(code) {
+  const a = current();
+  a.friends = (a.friends || []).filter((x) => x.code !== code);
+  persist();
+  emit();
+}
+export function setPublic(on) {
+  const a = current();
+  a.private = !on;
+  persist();
+  emit();
 }
 // on start, send every account on this device once, so accounts made before
 // syncing was switched on show up too
@@ -100,6 +146,7 @@ function fix(a) {
   a.stats = { ...blankStats(), ...(a.stats || {}) };
   a.owned = a.owned && a.owned.length ? a.owned : ['classic'];
   a.drills = a.drills || {};
+  if (!Array.isArray(a.friends)) a.friends = [];
   if (typeof a.tokens !== 'number') a.tokens = START_TOKENS;
   return a;
 }

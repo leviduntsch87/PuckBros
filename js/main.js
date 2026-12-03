@@ -7,6 +7,7 @@ import { ACTIONS, keysFor, keyLabel, keyName, setBind, clearBind, resetBinds, al
 import { Audio } from './core/audio.js';
 import { Party, Directory, detectLan, lanInfo, warmUp } from './net/net.js';
 import * as profile from './core/profile.js';
+import * as social from './core/social.js';
 import { syncEnabled, syncStatus, onSyncStatus } from './core/sync.js';
 import { STICKS, stickById } from './core/gear.js';
 import { DRILLS, drillById } from './game/drills.js';
@@ -642,6 +643,8 @@ function openPanel(id, from = screen) {
   if (id === 'account') renderAccount();
   if (id === 'settings') renderSettings();
   if (id === 'help') renderHelpKeys();
+  if (id === 'title') renderTitleBoard();
+  if (id === 'play') renderFriends();
 }
 function goBack() {
   const cur = screen;
@@ -714,6 +717,7 @@ $('rAutoSwitch').onchange = (e) => {
   if (game && !game.replica && !game.training) game.settings.autoSwitch = prefs.autoSwitch;
 };
 $('sMute').onchange = (e) => setMuted(e.target.checked);
+$('sPublic').onchange = (e) => profile.setPublic(e.target.checked);
 
 document.querySelectorAll('#setTabs button').forEach((b) => {
   b.onclick = () => {
@@ -786,6 +790,8 @@ $('bindReset').onclick = () => {
 };
 function renderSettings() {
   renderBinds();
+  $('sPublic').checked = !profile.isGuest() && !profile.current().private;
+  $('sPublic').disabled = profile.isGuest();
   $('sMute').checked = muted;
 }
 function renderHelpKeys() {
@@ -964,6 +970,166 @@ const BOARDS = [
   ...DRILLS.map((d) => ['drill:' + d.id, d.name]),
 ];
 let boardKey = 'time';
+let boardScope = 'all';
+let tbKey = 'time';
+let tbScope = 'all';
+const TB_CATS = [['time', 'Time played'], ['goals', 'Goals'], ['points', 'Points'], ['wins', 'Wins'], ['saves', 'Saves'], ['hits', 'Hits']];
+const fmtBoard = (key, v) => (key === 'time' ? fmtTime(v) : v.toLocaleString());
+function fmtAgo(t) {
+  if (!t) return 'Not seen yet';
+  const s = (Date.now() - t) / 1000;
+  if (s < 3600) return `Seen ${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 86400) return `Seen ${Math.round(s / 3600)} h ago`;
+  return `Seen ${Math.round(s / 86400)} d ago`;
+}
+function scopeSeg(el, get, set) {
+  el.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('on', b.dataset.v === get());
+    b.onclick = () => {
+      set(b.dataset.v);
+      el.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+    };
+  });
+}
+// a leaderboard name cell: name, online dot, ★ for you, + to add as a friend
+function nameCell(r) {
+  const dot = r.online && !r.me ? '<i class="dot on" title="Online now"></i>' : '';
+  const tag = r.me ? ' <span class="you">you</span>' : r.friend ? ' <span class="fr">friend</span>' : r.guest ? ' <span class="small">(guest)</span>' : '';
+  const add = r.code && !r.me && !r.friend ? ` <button class="add-fr" data-add="${r.code}" data-name="${escapeHtml(r.name)}" title="Add ${escapeHtml(r.name)} as a friend">+ friend</button>` : '';
+  return `${dot}<span class="nm">${escapeHtml(r.name)}</span>${tag}${add}`;
+}
+function wireAdds(root) {
+  root.querySelectorAll('[data-add]').forEach((b) => (b.onclick = (e) => {
+    e.stopPropagation();
+    profile.addFriend(b.dataset.add, b.dataset.name);
+    toastFriend(`${b.dataset.name} added to your friends`);
+  }));
+}
+function renderTitleBoard() {
+  $('tbTabs').innerHTML = TB_CATS.map(([k, n]) => `<button role="tab" data-k="${k}" class="${k === tbKey ? 'on' : ''}">${n}</button>`).join('');
+  $('tbTabs').querySelectorAll('button').forEach((b) => (b.onclick = () => {
+    tbKey = b.dataset.k;
+    renderTitleBoard();
+  }));
+  const rows = social.board(tbKey, { friendsOnly: tbScope === 'friends' });
+  const TOP = 8;
+  let shown = rows.slice(0, TOP).map((r, i) => [i + 1, r]);
+  const mi = rows.findIndex((r) => r.me);
+  if (mi >= TOP) shown.push([mi + 1, rows[mi]]);
+  $('tbRows').innerHTML = shown.length
+    ? shown.map(([n, r], i) => `${i === TOP ? '<li class="gap">⋯</li>' : ''}<li class="${r.me ? 'me' : ''} ${n <= 3 ? 'top' + n : ''}"><span class="rk">${n}</span><span class="who">${nameCell(r)}</span><b>${fmtBoard(tbKey, r.value)}</b></li>`).join('')
+    : `<li class="empty">${tbScope === 'friends' ? 'Add friends in PLAY to see them here.' : 'No one yet. Go play!'}</li>`;
+  wireAdds($('tbRows'));
+  const n = social.playerCount();
+  const on = social.board('time').filter((r) => r.online && !r.me).length;
+  $('tbCount').textContent = social.socialEnabled() ? (n ? `${n} player${n === 1 ? '' : 's'}${on ? ` · ${on} online` : ''}` : 'Connecting…') : 'This device only';
+}
+scopeSeg($('tbScope'), () => tbScope, (v) => {
+  tbScope = v;
+  renderTitleBoard();
+});
+scopeSeg($('bScope'), () => boardScope, (v) => {
+  boardScope = v;
+  renderBoards();
+});
+$('tbAll').onclick = () => {
+  boardKey = tbKey;
+  boardScope = tbScope;
+  scopeSeg($('bScope'), () => boardScope, (v) => {
+    boardScope = v;
+    renderBoards();
+  });
+  openPanel('boards');
+};
+
+// ---- friends bar (Play hub)
+let toastT2 = 0;
+function toastFriend(text, undo) {
+  const st = $('fbStatus');
+  st.classList.remove('err');
+  st.textContent = text;
+  if (undo) {
+    const b = document.createElement('button');
+    b.className = 'link-btn';
+    b.textContent = 'Undo';
+    b.onclick = () => {
+      undo();
+      st.textContent = '';
+    };
+    st.append(' ', b);
+  }
+  clearTimeout(toastT2);
+  toastT2 = setTimeout(() => (st.textContent = ''), 6000);
+}
+function renderFriends() {
+  const me = $('fbMe');
+  const code = social.myCode();
+  if (!social.socialEnabled()) me.innerHTML = '<span class="small">Friends need the game to be opened over https.</span>';
+  else if (profile.isGuest()) {
+    me.innerHTML = '<button class="ghost-btn" id="fbSign">Sign in to get your friend code</button>';
+    $('fbSign').onclick = () => openPanel('account');
+  } else if (!code) me.innerHTML = '<span class="small">Making your friend code…</span>';
+  else {
+    me.innerHTML = `<span class="small">Your code</span> <b class="my-code">${code}</b> <button class="ghost-btn sm" id="fbCopy">Copy</button>`;
+    $('fbCopy').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(code);
+        toastFriend('Code copied. Send it to a friend so they can add you.');
+      } catch {
+        toastFriend('Your code is ' + code);
+      }
+    };
+  }
+  const list = profile.friends().map((f) => {
+    const c = social.cardFor(f.code);
+    return { ...f, name: (c && c.name) || f.name || 'Code ' + f.code, card: c, online: social.isOnline(f.code) };
+  });
+  list.sort((a, b) => b.online - a.online || (b.card ? b.card.at : 0) - (a.card ? a.card.at : 0) || a.name.localeCompare(b.name));
+  const on = list.filter((f) => f.online).length;
+  $('fbOnline').textContent = list.length ? `${on} of ${list.length} online` : '';
+  $('fbList').innerHTML = list.length
+    ? list.map((f) => {
+        const st = f.card ? f.card.stats : null;
+        return `<div class="fchip ${f.online ? 'on' : ''}">
+          <span class="av" aria-hidden="true">${escapeHtml(f.name.slice(0, 1).toUpperCase())}</span>
+          <span class="fi"><b>${escapeHtml(f.name)}</b><small>${f.online ? '<i class="dot on"></i>Online now' : fmtAgo(f.card && f.card.at)}${st ? ` · ⏱ ${fmtTime(st.time)} · 🥅 ${st.goals}` : ''}</small></span>
+          <button class="fx" data-rm="${f.code}" title="Remove ${escapeHtml(f.name)}" aria-label="Remove ${escapeHtml(f.name)}">×</button>
+        </div>`;
+      }).join('')
+    : '<p class="small fb-empty">No friends yet. Add someone with their friend code, or hit <b>+ friend</b> next to a name on the leaderboards.</p>';
+  $('fbList').querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => {
+    const f = profile.friends().find((x) => x.code === b.dataset.rm);
+    profile.removeFriend(b.dataset.rm);
+    toastFriend(`Removed ${(f && f.name) || 'friend'}.`, () => profile.addFriend(f.code, f.name));
+  }));
+}
+$('fbAdd').onsubmit = (e) => {
+  e.preventDefault();
+  const code = social.normCode($('fbCode').value);
+  const st = $('fbStatus');
+  const err = (t) => {
+    st.textContent = t;
+    st.classList.add('err');
+  };
+  if (!social.validCode(code)) return err('Friend codes are 7 letters and numbers, like K7Q2MXA.');
+  if (code === social.myCode()) return err("That's your own code. Send it to a friend!");
+  if (profile.friends().some((f) => f.code === code)) return err('They are already your friend.');
+  const c = social.cardFor(code);
+  profile.addFriend(code, c ? c.name : '');
+  $('fbCode').value = '';
+  toastFriend(c ? `${c.name} added!` : `Added ${code}. They'll show up here once they play.`);
+};
+const liveRender = () => {
+  if (screen === 'title') renderTitleBoard();
+  if (screen === 'play') renderFriends();
+  if (screen === 'boards') renderBoards();
+};
+social.onSocial(liveRender);
+profile.onChange(liveRender);
+setInterval(liveRender, 30000); // "seen x min ago" / online dots age
+social.startSocial();
+renderTitleBoard();
+
 function renderBoards() {
   $('boardTabs').innerHTML = BOARDS.map(([k, n]) => `<button data-k="${k}" class="${k === boardKey ? 'on' : ''}">${n}</button>`).join('');
   $('boardTabs').querySelectorAll('button').forEach((b) => (b.onclick = () => {
@@ -973,10 +1139,12 @@ function renderBoards() {
   const def = BOARDS.find((b) => b[0] === boardKey);
   const f = def[2] || ((v) => v);
   $('boardCol').textContent = def[1];
-  const rows = profile.leaderboard(boardKey);
+  const rows = social.board(boardKey, { friendsOnly: boardScope === 'friends' }).slice(0, 100);
   $('boardRows').innerHTML = rows.length
-    ? rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}"><td>${i + 1}</td><td>${escapeHtml(r.name)}${r.guest ? ' <span class="small">(guest)</span>' : ''}${r.me ? ' ★' : ''}</td><td>${f(r.value)}</td></tr>`).join('')
-    : '<tr><td colspan="3">No one yet — go play!</td></tr>';
+    ? rows.map((r, i) => `<tr class="${r.me ? 'me' : ''}"><td>${i + 1}</td><td class="who">${nameCell(r)}</td><td>${f(r.value)}</td></tr>`).join('')
+    : `<tr><td colspan="3">${boardScope === 'friends' ? 'No friends yet. Add some in PLAY.' : 'No one yet. Go play!'}</td></tr>`;
+  wireAdds($('boardRows'));
+  $('bNote').textContent = social.socialEnabled() ? `Ranks every player with an account (${social.playerCount()} so far). Guests only count on their own device.` : 'Ranks the accounts on this device.';
 }
 function escapeHtml(t) {
   return String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
