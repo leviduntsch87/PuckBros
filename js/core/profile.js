@@ -48,8 +48,8 @@ if (syncEnabled())
     const list = Object.entries(db).filter(([id]) => id !== GUEST);
     list.forEach(([, a]) => fix(a));
     if (list.length) persist();
-    list.forEach(([id, a]) => syncAccount(id, a, 1500));
-  }, 3000);
+    list.forEach(([id, a]) => syncAccount(id, a, 100));
+  }, 300);
 function fresh(email, name) {
   return { email, name, created: Date.now(), tokens: START_TOKENS, owned: ['classic'], stick: 'classic', stats: blankStats(), drills: {} };
 }
