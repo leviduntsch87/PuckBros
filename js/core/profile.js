@@ -23,6 +23,15 @@ function load() {
   }
 }
 let db = load();
+// another tab (e.g. the admin page) changed the accounts: pick that up so this
+// tab doesn't save its stale copy over the change
+try {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY && e.key !== CUR) return;
+    db = load();
+    emit();
+  });
+} catch {}
 function persist() {
   try {
     localStorage.setItem(KEY, JSON.stringify(db));
@@ -66,6 +75,8 @@ const newSalt = () => {
   (window.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach((_, i) => (a[i] = (Math.random() * 256) | 0));
   return toHex(a);
 };
+// the admin page (admin.html) uses these to set a new password for an account
+export { hashPw as hashPassword, newSalt as makeSalt, KEY as ACCOUNTS_KEY, CUR as CURRENT_KEY, GUEST as GUEST_ID };
 const normEmail = (e) => String(e || '').trim().toLowerCase();
 export const validEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normEmail(e));
 

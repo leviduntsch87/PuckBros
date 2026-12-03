@@ -1,0 +1,711 @@
+// Puck Bros admin portal: accounts, players, teams, sticks and data.
+//
+// The game keeps its accounts in this browser's localStorage (see
+// js/core/profile.js), so this page reads and edits that same store. It is
+// protected by an admin PIN that is stored hashed, like account passwords.
+// Password hashes are never shown.
+
+import { TEAMS, FIRST_NAMES, LAST_NAMES } from '../core/constants.js';
+import { STICKS, stickById } from '../core/gear.js';
+import { DRILLS } from '../game/drills.js';
+import { hashPassword, makeSalt, ACCOUNTS_KEY, CURRENT_KEY, GUEST_ID, START_TOKENS } from '../core/profile.js';
+
+const ADMIN_KEY = 'puckbros.admin.v1';
+const SESSION_KEY = 'puckbros.admin.session';
+const $ = (id) => document.getElementById(id);
+
+// ------------------------------------------------------------------ storage
+const ls = {
+  get(k) {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set(k, v) {
+    try {
+      localStorage.setItem(k, v);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  del(k) {
+    try {
+      localStorage.removeItem(k);
+    } catch {}
+  },
+};
+const blankStats = () => ({ games: 0, wins: 0, losses: 0, time: 0, goals: 0, assists: 0, shots: 0, saves: 0, hits: 0, drills: 0, golds: 0, earned: 0 });
+function fix(a) {
+  a.stats = { ...blankStats(), ...(a.stats || {}) };
+  a.owned = a.owned && a.owned.length ? a.owned : ['classic'];
+  a.drills = a.drills || {};
+  if (typeof a.tokens !== 'number') a.tokens = START_TOKENS;
+  return a;
+}
+function loadDb() {
+  try {
+    const d = JSON.parse(ls.get(ACCOUNTS_KEY) || '{}');
+    return d && typeof d === 'object' ? d : {};
+  } catch {
+    return {};
+  }
+}
+function saveDb(db) {
+  if (!ls.set(ACCOUNTS_KEY, JSON.stringify(db))) toast('Could not save: browser storage is blocked or full.');
+}
+const currentId = () => ls.get(CURRENT_KEY) || GUEST_ID;
+
+// one account -> flat row for the tables
+function row(id, a) {
+  fix(a);
+  const s = a.stats;
+  const drills = DRILLS.map((d) => a.drills[d.id] || { best: 0, medal: 0, plays: 0 });
+  return {
+    id,
+    a,
+    guest: id === GUEST_ID,
+    me: id === currentId(),
+    name: a.name || '(no name)',
+    email: id === GUEST_ID ? '' : a.email || id,
+    created: a.created || 0,
+    tokens: a.tokens,
+    earned: s.earned,
+    spent: Math.max(0, s.earned + START_TOKENS - a.tokens),
+    owned: a.owned.length,
+    stick: a.stick || 'classic',
+    games: s.games,
+    wins: s.wins,
+    losses: s.losses,
+    winPct: s.games ? s.wins / s.games : 0,
+    time: s.time,
+    goals: s.goals,
+    assists: s.assists,
+    points: s.goals + s.assists,
+    ppg: s.games ? (s.goals + s.assists) / s.games : 0,
+    shots: s.shots,
+    shPct: s.shots ? s.goals / s.shots : 0,
+    saves: s.saves,
+    hits: s.hits,
+    drillsPlayed: s.drills,
+    golds: drills.filter((d) => d.medal === 3).length,
+    medals: drills.reduce((n, d) => n + (d.medal > 0), 0),
+    drillData: drills,
+    hashKind: !a.hash ? 'none' : a.hash.startsWith('p1:') ? 'PBKDF2' : 'fallback',
+  };
+}
+const allRows = () => Object.entries(loadDb()).map(([id, a]) => row(id, a));
+// the Guest slot only counts once it has done something
+const hasProgress = (r) => !r.guest || r.games || r.drillsPlayed || r.tokens !== START_TOKENS || r.owned > 1 || r.time > 30;
+
+// ------------------------------------------------------------------ formatting
+const nf = new Intl.NumberFormat();
+const num = (v) => nf.format(Math.round(v));
+const pct = (v) => (v * 100).toFixed(1) + '%';
+const dec = (v) => v.toFixed(2);
+function dur(sec) {
+  sec = Math.round(sec || 0);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  if (h) return `${h}h ${m}m`;
+  if (m) return `${m}m ${sec % 60}s`;
+  return `${sec}s`;
+}
+const date = (t) => (t ? new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—');
+const dateTime = (t) => (t ? new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
+const hex = (c) => '#' + c.toString(16).padStart(6, '0');
+
+// tiny element builder; text always goes in as text, never HTML
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : String(kid));
+  }
+  return el;
+}
+const pill = (text, cls = '') => h('span', { class: 'pill ' + cls }, text);
+const medal = (m) => h('span', { class: 'medal m' + m, title: ['none', 'bronze', 'silver', 'gold'][m] });
+const stickBar = (st) => h('span', { class: 'stick', title: st.name }, [st.knob, st.shaft, st.accent, st.shaft, st.blade, st.tape].map((c) => h('i', { style: `background:${hex(c)}` })));
+const nameCell = (r) => h('span', {}, h('b', {}, r.name), ' ', r.guest && pill('guest', 'guest'), ' ', r.me && pill('signed in', 'me'));
+
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 2600);
+}
+
+// ------------------------------------------------------------------ sortable table
+// cols: [{ key, label, n (numeric), fmt(row) -> node|text, sort: false }]
+function table(cols, rows, state, onRow) {
+  const sorted = [...rows];
+  if (state.key) {
+    const c = cols.find((x) => x.key === state.key);
+    const get = c && c.val ? c.val : (r) => r[state.key];
+    sorted.sort((x, y) => {
+      const a = get(x);
+      const b = get(y);
+      const d = typeof a === 'string' ? a.localeCompare(b) : a - b;
+      return state.dir * d;
+    });
+  }
+  const head = h('tr', {}, cols.map((c) => {
+    const on = state.key === c.key;
+    return h('th', {
+      class: [c.n && 'n', c.sort !== false && 'sort', on && 'on'].filter(Boolean).join(' '),
+      onclick: c.sort === false ? null : () => {
+        state.dir = on ? -state.dir : c.n ? -1 : 1;
+        state.key = c.key;
+        render();
+      },
+    }, c.label, on ? (state.dir > 0 ? ' ▲' : ' ▼') : '');
+  }));
+  const body = sorted.length
+    ? sorted.map((r) => h('tr', { class: onRow ? 'click' : '', onclick: onRow ? () => onRow(r) : null }, cols.map((c) => h('td', { class: c.n ? 'n' : '' }, c.fmt ? c.fmt(r) : r[c.key]))))
+    : h('tr', {}, h('td', { colspan: cols.length, class: 'empty' }, 'Nothing here yet.'));
+  return h('div', { class: 'tablewrap' }, h('table', {}, h('thead', {}, head), h('tbody', {}, body)));
+}
+
+// ------------------------------------------------------------------ views
+const TABS = [
+  ['overview', 'Overview'],
+  ['accounts', 'Accounts'],
+  ['players', 'Players'],
+  ['drills', 'Drills'],
+  ['teams', 'Teams'],
+  ['sticks', 'Sticks'],
+  ['data', 'Data'],
+];
+let tab = (location.hash || '').slice(1);
+if (!TABS.some(([k]) => k === tab)) tab = 'overview';
+const sortState = {
+  accounts: { key: 'created', dir: -1 },
+  players: { key: 'points', dir: -1 },
+  sticks: { key: 'price', dir: 1 },
+};
+let query = '';
+let showGuest = true;
+
+function tile(k, v, s) {
+  return h('div', { class: 'tile' }, h('div', { class: 'k' }, k), h('div', { class: 'v' }, v), s && h('div', { class: 's' }, s));
+}
+
+function viewOverview() {
+  const rows = allRows();
+  const real = rows.filter((r) => !r.guest);
+  const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
+  const week = Date.now() - 7 * 864e5;
+  const top = (k, fmt = num) =>
+    h('table', { class: 'mini' }, h('tbody', {},
+      rows.filter((r) => r[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, 5).map((r, i) =>
+        h('tr', { class: 'click', onclick: () => openAccount(r.id) }, h('td', {}, i + 1), h('td', {}, nameCell(r)), h('td', { class: 'n' }, fmt(r[k]))))
+    ));
+  const newest = [...real].sort((a, b) => b.created - a.created).slice(0, 6);
+  return [
+    h('h2', {}, 'Overview'),
+    h('div', { class: 'tiles' },
+      tile('Accounts', num(real.length), `${real.filter((r) => r.created > week).length} new this week`),
+      tile('Games played', num(sum('games')), `${num(sum('wins'))} wins`),
+      tile('Time on ice', dur(sum('time'))),
+      tile('Goals', num(sum('goals')), `${num(sum('assists'))} assists`),
+      tile('Saves', num(sum('saves'))),
+      tile('Hits', num(sum('hits'))),
+      tile('Tokens held', num(sum('tokens')), `${num(sum('earned'))} earned in total`),
+      tile('Sticks bought', num(rows.reduce((n, r) => n + r.owned - 1, 0))),
+      tile('Drill runs', num(sum('drillsPlayed')), `${num(sum('golds'))} gold medals`),
+    ),
+    h('div', { class: 'grid2', style: 'margin-top:14px' },
+      h('div', { class: 'card' }, h('h3', {}, 'Newest accounts'),
+        newest.length
+          ? h('table', { class: 'mini' }, h('tbody', {}, newest.map((r) => h('tr', { class: 'click', onclick: () => openAccount(r.id) }, h('td', {}, nameCell(r)), h('td', { class: 'muted' }, r.email), h('td', { class: 'n muted' }, date(r.created))))))
+          : h('p', { class: 'muted' }, 'No accounts yet. Players create one from the chip at the top of the game menu.')),
+      h('div', { class: 'card' }, h('h3', {}, 'Top scorers (points)'), top('points')),
+      h('div', { class: 'card' }, h('h3', {}, 'Most time played'), top('time', dur)),
+      h('div', { class: 'card' }, h('h3', {}, 'Richest (tokens)'), top('tokens')),
+    ),
+  ];
+}
+
+function filterRows(rows) {
+  const q = query.trim().toLowerCase();
+  return rows.filter((r) => (showGuest || !r.guest) && hasProgress(r) && (!q || r.name.toLowerCase().includes(q) || r.email.toLowerCase().includes(q)));
+}
+function toolbar(extra) {
+  const inp = h('input', { type: 'search', placeholder: 'Search name or email', value: query, style: 'flex:1;max-width:320px' });
+  inp.addEventListener('input', () => {
+    query = inp.value;
+    render(true);
+  });
+  return h('div', { class: 'row', style: 'margin-bottom:10px' },
+    inp,
+    h('label', { class: 'row', style: 'gap:6px' }, h('input', { type: 'checkbox', checked: showGuest, onchange: (e) => { showGuest = e.target.checked; render(); } }), 'Show Guest'),
+    h('span', { class: 'spacer' }),
+    extra,
+  );
+}
+
+function viewAccounts() {
+  const rows = filterRows(allRows());
+  return [
+    h('h2', {}, 'Accounts'),
+    toolbar(h('button', { class: 'btn primary', onclick: newAccountForm }, '+ New account')),
+    table([
+      { key: 'name', label: 'Player name', fmt: nameCell },
+      { key: 'email', label: 'Email' },
+      { key: 'created', label: 'Created', n: true, fmt: (r) => date(r.created) },
+      { key: 'tokens', label: 'Tokens', n: true, fmt: (r) => num(r.tokens) },
+      { key: 'games', label: 'GP', n: true },
+      { key: 'winPct', label: 'W-L', n: true, fmt: (r) => `${r.wins}-${r.losses}` },
+      { key: 'time', label: 'Time', n: true, fmt: (r) => dur(r.time) },
+      { key: 'owned', label: 'Sticks', n: true, fmt: (r) => h('span', {}, stickBar(stickById(r.stick)), ' ', r.owned) },
+      { key: 'hashKind', label: 'Password', fmt: (r) => (r.guest ? '—' : r.hashKind === 'PBKDF2' ? 'hashed' : r.hashKind === 'none' ? pill('none', 'weak') : pill('fallback', 'weak')) },
+    ], rows, sortState.accounts, (r) => openAccount(r.id)),
+    h('p', { class: 'muted' }, `${rows.length} shown. Click a row to edit tokens, sticks, name or password, or to delete the account.`),
+  ];
+}
+
+function viewPlayers() {
+  const rows = filterRows(allRows());
+  return [
+    h('h2', {}, 'Players'),
+    h('p', { class: 'muted' }, 'Career stats of every player on this device. In-game teammates and opponents are bots with names drawn fresh each game (see Teams).'),
+    toolbar(),
+    table([
+      { key: 'name', label: 'Player', fmt: nameCell },
+      { key: 'games', label: 'GP', n: true },
+      { key: 'wins', label: 'W', n: true },
+      { key: 'losses', label: 'L', n: true },
+      { key: 'winPct', label: 'Win%', n: true, fmt: (r) => (r.games ? pct(r.winPct) : '—') },
+      { key: 'goals', label: 'G', n: true },
+      { key: 'assists', label: 'A', n: true },
+      { key: 'points', label: 'P', n: true, fmt: (r) => h('b', {}, r.points) },
+      { key: 'ppg', label: 'P/GP', n: true, fmt: (r) => (r.games ? dec(r.ppg) : '—') },
+      { key: 'shots', label: 'Shots', n: true },
+      { key: 'shPct', label: 'Sh%', n: true, fmt: (r) => (r.shots ? pct(r.shPct) : '—') },
+      { key: 'saves', label: 'Saves', n: true },
+      { key: 'hits', label: 'Hits', n: true },
+      { key: 'time', label: 'TOI', n: true, fmt: (r) => dur(r.time) },
+      { key: 'medals', label: 'Medals', n: true, fmt: (r) => h('span', {}, r.drillData.map((d) => medal(d.medal))) },
+    ], rows, sortState.players, (r) => openAccount(r.id)),
+  ];
+}
+
+function viewDrills() {
+  const rows = allRows().filter(hasProgress);
+  return [
+    h('h2', {}, 'Training Center'),
+    h('div', { class: 'grid2' }, DRILLS.map((d, i) => {
+      const ranked = rows.filter((r) => r.drillData[i].best > 0).sort((a, b) => b.drillData[i].best - a.drillData[i].best);
+      const plays = rows.reduce((n, r) => n + r.drillData[i].plays, 0);
+      return h('div', { class: 'card' },
+        h('h3', {}, `${d.icon} ${d.name}`),
+        h('p', { class: 'muted', style: 'margin:0 0 8px' }, `${d.kind} · ${num(plays)} runs · medals at ${d.medals.map(num).join(' / ')}`),
+        ranked.length
+          ? h('table', { class: 'mini' }, h('tbody', {}, ranked.slice(0, 8).map((r, k) =>
+            h('tr', { class: 'click', onclick: () => openAccount(r.id) }, h('td', {}, k + 1), h('td', {}, medal(r.drillData[i].medal), nameCell(r)), h('td', { class: 'n' }, num(r.drillData[i].best)), h('td', { class: 'n muted' }, `${r.drillData[i].plays}×`)))))
+          : h('p', { class: 'muted' }, 'No scores yet.'));
+    })),
+  ];
+}
+
+function viewTeams() {
+  return [
+    h('h2', {}, 'Teams'),
+    h('div', { class: 'grid2' }, TEAMS.map((t) =>
+      h('div', { class: 'card team' },
+        h('div', { class: 'crest', style: `background:${hex(t.primary)};border-color:${hex(t.secondary)};color:${hex(t.trim)}` }, t.short),
+        h('div', {},
+          h('b', {}, t.name),
+          h('div', { class: 'row muted', style: 'gap:6px;margin-top:4px;font-size:12.5px' },
+            ['primary', 'secondary', 'trim', 'skin'].map((k) => h('span', {}, h('span', { class: 'swatch', style: `background:${hex(t[k])}` }), ' ', k)))))
+    )),
+    h('h3', {}, 'Bot player name pool'),
+    h('p', { class: 'muted' }, `Every game builds its rosters by pairing a random first and last name (${FIRST_NAMES.length} × ${LAST_NAMES.length} = ${FIRST_NAMES.length * LAST_NAMES.length} combinations) with a random jersey number from 2 to 98. About 60% of skaters shoot left. Online games share the host's roster with every guest.`),
+    h('div', { class: 'grid2' },
+      h('div', { class: 'card' }, h('h3', {}, 'First names'), FIRST_NAMES.join(', ')),
+      h('div', { class: 'card' }, h('h3', {}, 'Last names'), LAST_NAMES.join(', '))),
+  ];
+}
+
+function viewSticks() {
+  const rows = allRows().filter(hasProgress);
+  const data = STICKS.map((s) => ({
+    ...s,
+    st: s,
+    owners: rows.filter((r) => r.a.owned.includes(s.id)).length,
+    using: rows.filter((r) => r.stick === s.id).length,
+  }));
+  data.forEach((d) => (d.revenue = d.price * (d.id === 'classic' ? 0 : d.owners)));
+  const max = Math.max(1, ...data.map((d) => d.owners));
+  return [
+    h('h2', {}, 'Stick Shop'),
+    h('div', { class: 'tiles', style: 'margin-bottom:12px' },
+      tile('Tokens spent in shop', num(data.reduce((n, d) => n + d.revenue, 0))),
+      tile('Most owned', [...data].filter((d) => d.id !== 'classic').sort((a, b) => b.owners - a.owners)[0]?.owners ? [...data].filter((d) => d.id !== 'classic').sort((a, b) => b.owners - a.owners)[0].name : '—')),
+    table([
+      { key: 'name', label: 'Stick', fmt: (d) => h('span', {}, stickBar(d.st), ' ', h('b', {}, d.name)) },
+      { key: 'price', label: 'Price', n: true, fmt: (d) => (d.price ? num(d.price) : 'free') },
+      { key: 'owners', label: 'Owners', n: true },
+      { key: 'own', label: '', sort: false, fmt: (d) => h('div', { class: 'bar' }, h('i', { style: `width:${(d.owners / max) * 100}%` })) },
+      { key: 'using', label: 'Equipped', n: true },
+      { key: 'revenue', label: 'Tokens spent', n: true, fmt: (d) => num(d.revenue) },
+    ], data, sortState.sticks),
+  ];
+}
+
+function viewData() {
+  const raw = ls.get(ACCOUNTS_KEY) || '';
+  const n = Object.keys(loadDb()).filter((k) => k !== GUEST_ID).length;
+  const file = h('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: (e) => importFile(e.target.files[0]) });
+  return [
+    h('h2', {}, 'Data'),
+    h('div', { class: 'grid2' },
+      h('div', { class: 'card' },
+        h('h3', {}, 'Export'),
+        h('p', { class: 'muted' }, `Download all ${n} accounts (with their stats, tokens and sticks) as a JSON file. Password hashes are included so the accounts still sign in after an import, but never shown here.`),
+        h('div', { class: 'row' },
+          h('button', { class: 'btn primary', onclick: () => exportJson(true) }, 'Export accounts'),
+          h('button', { class: 'btn', onclick: () => exportJson(false) }, 'Export stats only (no passwords)'),
+          h('button', { class: 'btn', onclick: exportCsv }, 'Export CSV'))),
+      h('div', { class: 'card' },
+        h('h3', {}, 'Import'),
+        h('p', { class: 'muted' }, 'Merge accounts from an export file, e.g. from another computer. An account that already exists here keeps whichever copy has more games and drill runs.'),
+        file,
+        h('button', { class: 'btn', onclick: () => file.click() }, 'Import JSON…')),
+      h('div', { class: 'card' },
+        h('h3', {}, 'Storage'),
+        h('div', { class: 'kv' },
+          h('div', { class: 'k' }, 'Key'), h('div', { class: 'v' }, ACCOUNTS_KEY),
+          h('div', { class: 'k' }, 'Size'), h('div', { class: 'v' }, `${num(raw.length / 1024)} KB`),
+          h('div', { class: 'k' }, 'Signed in'), h('div', { class: 'v' }, currentId() === GUEST_ID ? 'Guest' : currentId()))),
+      h('div', { class: 'card' },
+        h('h3', {}, 'Admin'),
+        h('p', { class: 'muted' }, 'Change the admin PIN for this browser.'),
+        h('button', { class: 'btn', onclick: changePinForm }, 'Change admin PIN'),
+        h('h3', {}, 'Danger zone'),
+        h('button', { class: 'btn danger', onclick: wipeAll }, 'Delete all accounts'))),
+  ];
+}
+
+const VIEWS = { overview: viewOverview, accounts: viewAccounts, players: viewPlayers, drills: viewDrills, teams: viewTeams, sticks: viewSticks, data: viewData };
+
+function render(keepFocus) {
+  const nav = $('tabs');
+  nav.replaceChildren(...TABS.map(([k, label]) => h('button', { class: k === tab ? 'on' : '', onclick: () => go(k) }, label)));
+  const view = $('view');
+  const active = document.activeElement;
+  const refocus = keepFocus && active && active.type === 'search' ? active.selectionStart : null;
+  view.replaceChildren(...[VIEWS[tab]()].flat());
+  if (refocus != null) {
+    const s = view.querySelector('input[type=search]');
+    s.focus();
+    s.setSelectionRange(refocus, refocus);
+  }
+}
+function go(k) {
+  tab = k;
+  history.replaceState(null, '', '#' + k);
+  render();
+  window.scrollTo(0, 0);
+}
+
+// ------------------------------------------------------------------ account drawer
+let openId = null;
+function closeDrawer() {
+  $('drawer').hidden = true;
+  openId = null;
+}
+$('drawer').addEventListener('click', (e) => {
+  if (e.target.hasAttribute('data-close')) closeDrawer();
+});
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('drawer').hidden) closeDrawer();
+});
+
+function mutate(id, f, msg) {
+  const db = loadDb();
+  if (!db[id]) return toast('That account no longer exists.');
+  f(fix(db[id]), db);
+  saveDb(db);
+  if (msg) toast(msg);
+  render();
+  if (db[id]) openAccount(id);
+}
+
+function openAccount(id) {
+  const db = loadDb();
+  if (!db[id]) return closeDrawer();
+  openId = id;
+  const r = row(id, db[id]);
+  const a = r.a;
+  const tokInp = h('input', { type: 'number', step: '1', placeholder: 'e.g. 50 or -20' });
+  const nameInp = h('input', { type: 'text', maxlength: 16, value: a.name });
+  const pwInp = h('input', { type: 'password', placeholder: 'New password (6+ characters)', autocomplete: 'new-password' });
+  const body = [
+    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, r.name), r.guest && pill('guest', 'guest'), r.me && pill('signed in', 'me'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', 'data-close': true, onclick: closeDrawer }, '✕')),
+    h('div', { class: 'kv', style: 'margin-top:12px' },
+      h('div', { class: 'k' }, 'Email'), h('div', { class: 'v' }, r.email || '— (guest slot)'),
+      h('div', { class: 'k' }, 'Created'), h('div', { class: 'v' }, dateTime(r.created)),
+      h('div', { class: 'k' }, 'Tokens'), h('div', { class: 'v' }, h('b', {}, num(r.tokens)), h('span', { class: 'muted' }, ` · ${num(r.earned)} earned · ${num(r.spent)} spent`)),
+      h('div', { class: 'k' }, 'Password'), h('div', { class: 'v' }, r.guest ? '—' : r.hashKind === 'PBKDF2' ? 'Set (PBKDF2-SHA256, salted)' : r.hashKind === 'fallback' ? 'Set (fallback hash: made over plain http)' : 'Not set'),
+      h('div', { class: 'k' }, 'Time played'), h('div', { class: 'v' }, dur(r.time))),
+
+    h('h3', {}, 'Career'),
+    h('div', { class: 'tiles' },
+      tile('GP', r.games, `${r.wins}-${r.losses}`), tile('Points', r.points, `${r.goals} G · ${r.assists} A`),
+      tile('Shots', r.shots, r.shots ? pct(r.shPct) : ''), tile('Saves', r.saves), tile('Hits', r.hits)),
+
+    h('h3', {}, 'Drills'),
+    h('table', { class: 'mini' }, h('tbody', {}, DRILLS.map((d, i) => h('tr', {}, h('td', {}, medal(r.drillData[i].medal), d.name), h('td', { class: 'n' }, r.drillData[i].best ? num(r.drillData[i].best) : '—'), h('td', { class: 'n muted' }, `${r.drillData[i].plays}×`))))),
+
+    h('h3', {}, 'Sticks (tick to give, ★ to equip)'),
+    h('div', { class: 'sticks-own' }, STICKS.map((s) => {
+      const own = a.owned.includes(s.id);
+      return h('label', { class: a.stick === s.id ? 'eq' : '' },
+        h('input', { type: 'checkbox', checked: own, disabled: s.id === 'classic', onchange: (e) => mutate(id, (acc) => {
+          if (e.target.checked) acc.owned.includes(s.id) || acc.owned.push(s.id);
+          else {
+            acc.owned = acc.owned.filter((x) => x !== s.id);
+            if (acc.stick === s.id) acc.stick = 'classic';
+          }
+        }, e.target.checked ? `Gave ${s.name}` : `Removed ${s.name}`) }),
+        stickBar(s), h('span', { style: 'flex:1' }, s.name),
+        own && a.stick !== s.id && h('button', { class: 'btn ghost sm', title: 'Equip', onclick: (e) => { e.preventDefault(); mutate(id, (acc) => (acc.stick = s.id), `Equipped ${s.name}`); } }, '★'));
+    })),
+
+    h('h3', {}, 'Actions'),
+    h('div', { class: 'actions' },
+      h('div', { class: 'row' }, nameInp, h('button', { class: 'btn', onclick: () => {
+        const v = nameInp.value.trim().slice(0, 16);
+        if (!v) return toast('Enter a name.');
+        mutate(id, (acc) => (acc.name = v), 'Renamed');
+      } }, 'Rename')),
+      h('div', { class: 'row' }, tokInp,
+        h('button', { class: 'btn', onclick: () => {
+          const v = Math.round(Number(tokInp.value));
+          if (!v) return toast('Enter an amount.');
+          mutate(id, (acc) => {
+            acc.tokens = Math.max(0, acc.tokens + v);
+            if (v > 0) acc.stats.earned += v;
+          }, `${v > 0 ? 'Added' : 'Took'} ${Math.abs(v)} tokens`);
+        } }, '± Tokens'),
+        h('button', { class: 'btn', onclick: () => {
+          const v = Math.round(Number(tokInp.value));
+          if (!(v >= 0) || tokInp.value === '') return toast('Enter the new balance.');
+          mutate(id, (acc) => (acc.tokens = v), `Balance set to ${v}`);
+        } }, 'Set')),
+      !r.guest && h('div', { class: 'row' }, pwInp, h('button', { class: 'btn', onclick: async () => {
+        const pw = pwInp.value;
+        if (pw.length < 6) return toast('Use at least 6 characters.');
+        const salt = makeSalt();
+        const hash = await hashPassword(pw, salt);
+        mutate(id, (acc) => Object.assign(acc, { salt, hash }), 'Password changed');
+      } }, 'Set password')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: () => confirm(`Reset ${r.name}'s stats and drill scores? Tokens and sticks stay.`) && mutate(id, (acc) => { acc.stats = { ...blankStats(), earned: acc.stats.earned }; acc.drills = {}; }, 'Stats reset') }, 'Reset stats'),
+        r.me && !r.guest && h('button', { class: 'btn', onclick: () => { ls.del(CURRENT_KEY); toast('Signed out'); render(); openAccount(id); } }, 'Sign out'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn danger', onclick: () => {
+          if (!confirm(r.guest ? 'Clear the Guest progress?' : `Delete ${r.name} (${r.email})? This cannot be undone.`)) return;
+          const d = loadDb();
+          delete d[id];
+          saveDb(d);
+          if (currentId() === id) ls.del(CURRENT_KEY);
+          closeDrawer();
+          render();
+          toast(r.guest ? 'Guest cleared' : 'Account deleted');
+        } }, r.guest ? 'Clear guest' : 'Delete account'))),
+  ];
+  $('drawerBody').replaceChildren(...body);
+  $('drawer').hidden = false;
+}
+
+function newAccountForm() {
+  const email = h('input', { type: 'email', placeholder: 'Email' });
+  const name = h('input', { type: 'text', maxlength: 16, placeholder: 'Player name' });
+  const pw = h('input', { type: 'password', placeholder: 'Password (6+ characters)', autocomplete: 'new-password' });
+  const err = h('p', { class: 'err' });
+  const form = h('form', { class: 'actions', onsubmit: async (e) => {
+    e.preventDefault();
+    const id = email.value.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(id)) return (err.textContent = 'Enter a valid email address.');
+    if (!name.value.trim()) return (err.textContent = 'Pick a player name.');
+    if (pw.value.length < 6) return (err.textContent = 'Use a password of at least 6 characters.');
+    const db = loadDb();
+    if (db[id]) return (err.textContent = 'There is already an account with that email.');
+    const salt = makeSalt();
+    db[id] = { email: id, name: name.value.trim().slice(0, 16), created: Date.now(), tokens: START_TOKENS, owned: ['classic'], stick: 'classic', stats: blankStats(), drills: {}, salt, hash: await hashPassword(pw.value, salt) };
+    saveDb(db);
+    toast('Account created');
+    render();
+    openAccount(id);
+  } }, email, name, pw, h('button', { class: 'btn primary', type: 'submit' }, 'Create account'), err);
+  $('drawerBody').replaceChildren(h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'New account'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')), h('p', { class: 'muted' }, 'It is saved in this browser, like an account made in the game.'), form);
+  $('drawer').hidden = false;
+  email.focus();
+}
+
+// ------------------------------------------------------------------ data
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = h('a', { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+const stamp = () => new Date().toISOString().slice(0, 10);
+function exportJson(withPw) {
+  const db = loadDb();
+  if (!withPw) for (const a of Object.values(db)) delete a.salt, delete a.hash;
+  download(`puckbros-accounts-${stamp()}.json`, JSON.stringify({ app: 'puckbros', version: 1, exported: Date.now(), accounts: db }, null, 2), 'application/json');
+}
+function exportCsv() {
+  const cols = ['name', 'email', 'created', 'tokens', 'earned', 'games', 'wins', 'losses', 'goals', 'assists', 'points', 'shots', 'saves', 'hits', 'time', 'owned', 'stick', 'golds'];
+  const q = (v) => (/[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const lines = [cols.join(',')].concat(allRows().filter(hasProgress).map((r) => cols.map((c) => q(c === 'created' ? (r.created ? new Date(r.created).toISOString() : '') : r[c])).join(',')));
+  download(`puckbros-players-${stamp()}.csv`, lines.join('\n'), 'text/csv');
+}
+async function importFile(f) {
+  if (!f) return;
+  let data;
+  try {
+    data = JSON.parse(await f.text());
+  } catch {
+    return toast('That file is not valid JSON.');
+  }
+  const incoming = data && data.accounts && typeof data.accounts === 'object' ? data.accounts : data;
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return toast('No accounts found in that file.');
+  const db = loadDb();
+  let added = 0;
+  let updated = 0;
+  const activity = (a) => (a.stats ? (a.stats.games || 0) + (a.stats.drills || 0) : 0);
+  for (const [id, acc] of Object.entries(incoming)) {
+    if (!acc || typeof acc !== 'object' || typeof acc.name !== 'string') continue;
+    fix(acc);
+    if (!db[id]) {
+      db[id] = acc;
+      added++;
+    } else if (activity(acc) > activity(fix(db[id]))) {
+      // keep the password we already have when the import has none
+      db[id] = { ...acc, salt: acc.hash ? acc.salt : db[id].salt, hash: acc.hash || db[id].hash };
+      updated++;
+    }
+  }
+  saveDb(db);
+  render();
+  toast(`Imported: ${added} new, ${updated} updated`);
+}
+function wipeAll() {
+  const n = Object.keys(loadDb()).filter((k) => k !== GUEST_ID).length;
+  const typed = prompt(`This deletes all ${n} accounts and the Guest progress in this browser. Type DELETE to confirm.`);
+  if (typed !== 'DELETE') return;
+  ls.del(ACCOUNTS_KEY);
+  ls.del(CURRENT_KEY);
+  render();
+  toast('All accounts deleted');
+}
+
+// ------------------------------------------------------------------ admin PIN
+function loadAdmin() {
+  try {
+    return JSON.parse(ls.get(ADMIN_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
+async function setPin(pin) {
+  const salt = makeSalt();
+  ls.set(ADMIN_KEY, JSON.stringify({ salt, hash: await hashPassword(pin, salt), set: Date.now() }));
+}
+function unlock() {
+  try {
+    sessionStorage.setItem(SESSION_KEY, '1');
+  } catch {}
+  $('lock').hidden = true;
+  $('app').hidden = false;
+  render();
+}
+function lock() {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {}
+  closeDrawer();
+  showLock();
+}
+function showLock() {
+  const admin = loadAdmin();
+  const setup = !admin;
+  $('app').hidden = true;
+  $('lock').hidden = false;
+  $('lockTitle').textContent = setup ? 'Create an admin PIN' : 'Admin sign in';
+  $('lockMsg').textContent = setup ? 'Pick a PIN (4+ characters) to protect this page in this browser.' : 'Enter the admin PIN.';
+  $('pin2').hidden = !setup;
+  $('lockBtn').textContent = setup ? 'Create PIN' : 'Unlock';
+  $('lockErr').textContent = '';
+  $('pin').value = $('pin2').value = '';
+  $('pin').focus();
+}
+$('lockForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pin = $('pin').value;
+  const admin = loadAdmin();
+  if (!admin) {
+    if (pin.length < 4) return ($('lockErr').textContent = 'Use at least 4 characters.');
+    if (pin !== $('pin2').value) return ($('lockErr').textContent = 'The PINs do not match.');
+    await setPin(pin);
+    return unlock();
+  }
+  if ((await hashPassword(pin, admin.salt)) !== admin.hash) {
+    $('pin').value = '';
+    return ($('lockErr').textContent = 'Wrong PIN.');
+  }
+  unlock();
+});
+$('lockNow').addEventListener('click', lock);
+
+function changePinForm() {
+  const cur = h('input', { type: 'password', placeholder: 'Current PIN' });
+  const p1 = h('input', { type: 'password', placeholder: 'New PIN (4+ characters)', autocomplete: 'new-password' });
+  const p2 = h('input', { type: 'password', placeholder: 'Repeat new PIN', autocomplete: 'new-password' });
+  const err = h('p', { class: 'err' });
+  const form = h('form', { class: 'actions', onsubmit: async (e) => {
+    e.preventDefault();
+    const admin = loadAdmin();
+    if (admin && (await hashPassword(cur.value, admin.salt)) !== admin.hash) return (err.textContent = 'The current PIN is wrong.');
+    if (p1.value.length < 4) return (err.textContent = 'Use at least 4 characters.');
+    if (p1.value !== p2.value) return (err.textContent = 'The new PINs do not match.');
+    await setPin(p1.value);
+    closeDrawer();
+    toast('Admin PIN changed');
+  } }, cur, p1, p2, h('button', { class: 'btn primary', type: 'submit' }, 'Change PIN'), err);
+  $('drawerBody').replaceChildren(h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Admin PIN'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')), form);
+  $('drawer').hidden = false;
+  cur.focus();
+}
+
+// live: the game in another tab saved progress
+addEventListener('storage', (e) => {
+  if ($('app').hidden || (e.key !== ACCOUNTS_KEY && e.key !== CURRENT_KEY)) return;
+  render();
+  if (openId && !$('drawer').hidden) openAccount(openId);
+});
+
+let unlocked = false;
+try {
+  unlocked = sessionStorage.getItem(SESSION_KEY) === '1' && !!loadAdmin();
+} catch {}
+if (unlocked) unlock();
+else showLock();

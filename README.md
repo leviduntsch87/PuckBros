@@ -38,6 +38,18 @@ There is also free practice as a shooter (unlimited pucks against the goalie) or
 - **Stick Shop:** spend tokens on stick designs (shaft, graphics, blade and tape colours). Your stick shows on your player, in online parties too.
 - **Leaderboards:** time played, goals, assists, points, shots, saves, hits, wins, games, gold medals, tokens earned and every drill's best score. They rank all the accounts on the device.
 
+## Admin portal
+
+Open **`admin.html`** (e.g. http://localhost:8000/admin.html, or `/admin.html` on your GitHub Pages site). The first visit asks you to create an admin PIN, which is stored hashed in that browser.
+
+- **Overview:** account count, games, goals, saves, hits, time on ice, tokens, and top-5 lists.
+- **Accounts:** search and sort every account (name, email, created, tokens, record, sticks). Click one to rename it, add, remove or set tokens, give or take sticks, equip a stick, set a new password, reset stats, or delete it. Password hashes are never shown.
+- **Players:** the full career stat sheet (GP, W, L, win %, G, A, P, P/GP, shots, shooting %, saves, hits, time on ice, drill medals).
+- **Drills, Teams, Sticks:** drill leaderboards, the six teams and the bot name pool, and stick shop ownership and tokens spent.
+- **Data:** export the accounts as JSON (with or without passwords) or CSV, import a JSON export from another computer, change the admin PIN.
+
+Accounts are stored per browser, so the portal shows the accounts on the device you open it on. Use Export and Import to gather them in one place. If you forget the admin PIN, remove the `puckbros.admin.v1` entry from the site's local storage in the browser's dev tools.
+
 ## Online party (play with friends)
 1. Click **Online Party** in the main menu, type your name, and click **HOST PARTY**. The game mode, teams, period length, difficulty and rules come from the main menu, and you can still change the mode in the lobby.
 2. Click **Copy invite link** and send it to your friends, or just tell them the 5-letter party code. They open the link (or click **Online Party** and type the code) and press **JOIN**.

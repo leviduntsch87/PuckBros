@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <link rel="icon" href="data:," />
+  <title>Puck Bros Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Inter:wght@400;600;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/admin.css" />
+</head>
+<body>
+  <div id="lock" class="lock" hidden>
+    <form id="lockForm" class="lock-card">
+      <div class="brand">PUCK <span>BROS</span></div>
+      <h1 id="lockTitle">Admin</h1>
+      <p id="lockMsg" class="muted"></p>
+      <input id="pin" type="password" autocomplete="current-password" placeholder="Admin PIN" />
+      <input id="pin2" type="password" autocomplete="new-password" placeholder="Repeat PIN" hidden />
+      <button class="btn primary" type="submit" id="lockBtn">Unlock</button>
+      <p id="lockErr" class="err"></p>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <header class="top">
+      <div class="brand">PUCK <span>BROS</span> <small>admin</small></div>
+      <nav id="tabs" class="tabs"></nav>
+      <div class="top-r">
+        <a class="btn ghost" href="index.html">Open game</a>
+        <button class="btn ghost" id="lockNow">Lock</button>
+      </div>
+    </header>
+    <p class="note">Showing the accounts saved in this browser. Accounts are stored per device, so use <b>Data → Export</b> / <b>Import</b> to move them between computers.</p>
+    <main id="view"></main>
+  </div>
+
+  <div id="drawer" class="drawer" hidden>
+    <div class="drawer-bg" data-close></div>
+    <aside class="drawer-panel" id="drawerBody"></aside>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="js/admin/admin.js"></script>
+</body>
+</html>
