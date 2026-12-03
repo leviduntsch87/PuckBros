@@ -405,7 +405,7 @@ function viewAccounts() {
   const rows = filterRows(allRows());
   return [
     h('h2', {}, 'Accounts'),
-    toolbar([h('button', { class: 'btn', onclick: everyoneForm }, 'Edit everyone'), h('button', { class: 'btn primary', onclick: newAccountForm }, '+ New account')]),
+    toolbar([h('button', { class: 'btn', onclick: () => everyoneForm() }, 'Edit everyone'), h('button', { class: 'btn primary', onclick: newAccountForm }, '+ New account')]),
     table([
       { key: 'name', label: 'Player name', fmt: nameCell },
       { key: 'email', label: 'Email' },
@@ -580,10 +580,21 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('drawer').hidden) closeDrawer();
 });
 
-function openAccount(id) {
+// tabs inside the side panel, so each one shows a single topic
+let drawerTab = 'summary';
+let drawerFor = null;
+function panelTabs(tabs, cur, pick) {
+  return h('div', { class: 'ptabs', role: 'tablist' }, tabs.map(([k, label]) =>
+    h('button', { role: 'tab', 'aria-selected': k === cur ? 'true' : 'false', class: k === cur ? 'on' : '', onclick: () => pick(k) }, label)));
+}
+
+function openAccount(id, tabName) {
   const db = loadDb();
   const local = !!db[id];
   if (!local && !remote.has(id)) return closeDrawer();
+  if (tabName) drawerTab = tabName;
+  else if (drawerFor !== id) drawerTab = 'summary';
+  drawerFor = id;
   openId = id;
   const r = local ? row(id, db[id]) : remoteRow(id);
   const a = r.a;
@@ -592,9 +603,8 @@ function openAccount(id) {
   const nameInp = h('input', { type: 'text', maxlength: 16, value: a.name });
   const pwInp = h('input', { type: 'password', placeholder: 'New password (6+ characters)', autocomplete: 'new-password' });
   const statInps = STAT_FIELDS.map(([k, label]) => [k, h('input', { type: 'number', min: 0, step: 1, value: a.stats[k] || 0, 'aria-label': label })]);
-  const body = [
-    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, r.name), r.guest && pill('guest', 'guest'), r.me && pill('signed in', 'me'), r.remote && pill('other device', 'remote'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')),
-    r.pending && h('p', { class: 'pending-note' }, `Changes waiting: ${r.pending.ops.length} edit${r.pending.ops.length === 1 ? '' : 's'} sent ${dateTime(r.pending.at)}. They apply as soon as ${r.name}'s game is open, and this page confirms it. The numbers below already include them.`),
+  const sections = {
+    summary: () => [
     h('div', { class: 'kv', style: 'margin-top:12px' },
       h('div', { class: 'k' }, 'Email'), h('div', { class: 'v' }, r.email || '— (guest slot)'),
       h('div', { class: 'k' }, 'Created'), h('div', { class: 'v' }, dateTime(r.created)),
@@ -602,8 +612,12 @@ function openAccount(id) {
       h('div', { class: 'k' }, 'Tokens'), h('div', { class: 'v' }, h('b', {}, num(r.tokens)), h('span', { class: 'muted' }, ` · ${num(r.earned)} earned · ${num(r.spent)} spent`)),
       h('div', { class: 'k' }, 'Password'), h('div', { class: 'v' }, r.guest ? '—' : r.remote ? 'Set (stays on the player\'s device)' : r.hashKind === 'PBKDF2' ? 'Set (PBKDF2-SHA256, salted)' : r.hashKind === 'fallback' ? 'Set (fallback hash: made over plain http)' : 'Not set'),
       h('div', { class: 'k' }, 'Time played'), h('div', { class: 'v' }, dur(r.time))),
-
+      h('h3', {}, 'Career'),
+      h('div', { class: 'tiles' }, tile('GP', r.games, `${r.wins}-${r.losses}`), tile('Points', r.points, `${r.goals} G · ${r.assists} A`), tile('Shots', r.shots, r.shots ? pct(r.shPct) : ''), tile('Saves', r.saves), tile('Hits', r.hits)),
+    ],
+    items: () => [
     h('h3', {}, 'Tokens'),
+    h('p', { class: 'muted hint' }, 'Balance: ', h('b', { style: 'color:var(--text)' }, num(r.tokens)), '. Type an amount to give (or a minus to take), or a new balance.'),
     h('div', { class: 'row' }, tokInp,
       h('button', { class: 'btn', onclick: () => {
         const v = Math.round(Number(tokInp.value));
@@ -615,7 +629,8 @@ function openAccount(id) {
         go([{ op: 'tokensSet', n: Math.round(Number(tokInp.value)) }], `Balance set to ${Math.round(Number(tokInp.value))}`);
       } }, 'Set balance')),
 
-    h('h3', {}, 'Sticks (tick to give, untick to take, ★ to equip)'),
+    h('h3', {}, 'Sticks'),
+      h('p', { class: 'muted hint' }, 'Tick to give, untick to take, ★ to equip.'),
     h('div', { class: 'sticks-own' }, STICKS.map((s) => {
       const own = a.owned.includes(s.id);
       return h('label', { class: a.stick === s.id ? 'eq' : '' },
@@ -623,7 +638,8 @@ function openAccount(id) {
         stickBar(s), h('span', { style: 'flex:1' }, s.name),
         own && a.stick !== s.id && h('button', { class: 'btn ghost sm', title: 'Equip', onclick: (e) => { e.preventDefault(); go([{ op: 'equip', stick: s.id }], `Equipped ${s.name}`); } }, '★'));
     })),
-
+    ],
+    stats: () => [
     h('h3', {}, 'Stats'),
     h('div', { class: 'stat-edit' }, statInps.map(([k, inp]) => h('label', {}, h('span', {}, STAT_FIELDS.find((f) => f[0] === k)[1]), inp))),
     h('div', { class: 'row', style: 'margin-top:8px' },
@@ -637,8 +653,8 @@ function openAccount(id) {
 
     h('h3', {}, 'Drills'),
     h('table', { class: 'mini' }, h('tbody', {}, DRILLS.map((d, i) => h('tr', {}, h('td', {}, medal(r.drillData[i].medal), d.name), h('td', { class: 'n' }, r.drillData[i].best ? num(r.drillData[i].best) : '—'), h('td', { class: 'n muted' }, `${r.drillData[i].plays}×`))))),
-
-    h('h3', {}, 'Account'),
+    ],
+    account: () => [
     h('div', { class: 'actions' },
       h('div', { class: 'row' }, nameInp, h('button', { class: 'btn', onclick: () => {
         const v = nameInp.value.trim().slice(0, 16);
@@ -683,13 +699,22 @@ function openAccount(id) {
             render();
             toast('Removed from the list');
           } }, 'Remove from list'))),
+    ],
+  };
+  const body = [
+    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, r.name), r.guest && pill('guest', 'guest'), r.me && pill('signed in', 'me'), r.remote && pill('other device', 'remote'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')),
+    r.pending && h('p', { class: 'pending-note' }, `Changes waiting: ${r.pending.ops.length} edit${r.pending.ops.length === 1 ? '' : 's'} sent ${dateTime(r.pending.at)}. They apply as soon as ${r.name}'s game is open, and this page confirms it. The numbers below already include them.`),
+    panelTabs([['summary', 'Summary'], ['items', 'Tokens & sticks'], ['stats', 'Stats'], ['account', 'Account']], drawerTab, (k) => openAccount(id, k)),
+    h('div', { class: 'ppanel' }, sections[drawerTab]().flat().filter(Boolean)),
   ];
   $('drawerBody').replaceChildren(...body.filter(Boolean));
   $('drawer').hidden = false;
 }
 
 // the same edit for every account
-function everyoneForm() {
+let everyoneTab = 'tokens';
+function everyoneForm(tabName) {
+  if (tabName) everyoneTab = tabName;
   const ids = allRows().filter((r) => !r.guest).map((r) => r.id);
   const tokInp = h('input', { type: 'number', step: '1', placeholder: 'e.g. 100 or -50' });
   const stickSel = h('select', {}, STICKS.filter((s) => s.id !== 'classic').map((s) => h('option', { value: s.id }, s.name)));
@@ -707,8 +732,9 @@ function everyoneForm() {
   $('drawerBody').replaceChildren(
     h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Edit everyone'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')),
     h('p', { class: 'muted' }, `Applies to all ${ids.length} accounts. Accounts on other devices get the change as soon as their game is open.`),
-    h('h3', {}, 'Tokens'),
-    h('div', { class: 'row' }, tokInp,
+    panelTabs([['tokens', 'Tokens'], ['sticks', 'Sticks'], ['stats', 'Stats']], everyoneTab, (k) => everyoneForm(k)),
+    h('div', { class: 'ppanel' }, ({
+      tokens: () => [h('p', { class: 'muted hint' }, 'Give or take tokens (use a minus for taking), or set everyone to the same balance.'), h('div', { class: 'row' }, tokInp,
       h('button', { class: 'btn', onclick: () => {
         const v = Math.round(Number(tokInp.value));
         if (!v) return toast('Enter an amount, like 100 or -50.');
@@ -718,13 +744,12 @@ function everyoneForm() {
         if (tokInp.value === '' || !(Number(tokInp.value) >= 0)) return toast('Enter the new balance.');
         const v = Math.round(Number(tokInp.value));
         if (confirm(`Set everyone's balance to ${v} tokens?`)) run([{ op: 'tokensSet', n: v }], `Balance set to ${v}`);
-      } }, 'Set balance')),
-    h('h3', {}, 'Sticks'),
-    h('div', { class: 'row' }, stickSel,
+      } }, 'Set balance'))],
+      sticks: () => [h('p', { class: 'muted hint' }, 'Give a stick to every player, or take it away.'), h('div', { class: 'row' }, stickSel,
       h('button', { class: 'btn', onclick: () => run([{ op: 'give', stick: stickSel.value }], `Gave ${stickById(stickSel.value).name}`) }, 'Give to everyone'),
-      h('button', { class: 'btn', onclick: () => confirm(`Take ${stickById(stickSel.value).name} from everyone?`) && run([{ op: 'take', stick: stickSel.value }], `Took ${stickById(stickSel.value).name}`) }, 'Take from everyone')),
-    h('h3', {}, 'Stats'),
-    h('button', { class: 'btn danger', onclick: () => confirm(`Reset the stats and drill scores of all ${ids.length} accounts to zero? Tokens and sticks stay.`) && run([{ op: 'reset' }], 'Stats reset') }, 'Reset everyone\'s stats'));
+      h('button', { class: 'btn', onclick: () => confirm(`Take ${stickById(stickSel.value).name} from everyone?`) && run([{ op: 'take', stick: stickSel.value }], `Took ${stickById(stickSel.value).name}`) }, 'Take from everyone'))],
+      stats: () => [h('p', { class: 'muted hint' }, 'Sets goals, games, saves and every other stat back to zero. Tokens and sticks stay.'), h('button', { class: 'btn danger', onclick: () => confirm(`Reset the stats and drill scores of all ${ids.length} accounts to zero? Tokens and sticks stay.`) && run([{ op: 'reset' }], 'Stats reset') }, 'Reset everyone\'s stats')],
+    })[everyoneTab]()));
   $('drawer').hidden = false;
 }
 
