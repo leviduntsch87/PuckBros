@@ -1,4 +1,4 @@
-import { RINK, GOAL, PUCK, G, clamp } from '../core/constants.js';
+import { RINK, GOAL, PUCK, G, clamp, netDepth, netGive } from '../core/constants.js';
 
 // Signed contact with the rounded-rectangle boards for a circle of radius r.
 // Returns { nx, nz, pen } with the normal pointing back into the rink, or null.
@@ -90,6 +90,7 @@ export class Puck {
     this.holder = null;
     this.goalieHolder = null;
     this.inNet = 0;
+    this.netHitT = 0;
     this.icing = null;
     this.shooter = null;
     this.lastTouch = null;
@@ -115,7 +116,8 @@ export class Puck {
   step(dt, world) {
     if (this.holder || this.goalieHolder) return;
     const sp = Math.hypot(this.vx, this.vy, this.vz);
-    const n = Math.max(1, Math.ceil((sp * dt) / 0.04));
+    // the soft net is a stiff spring: keep the steps short while the puck is in it
+    const n = Math.max(this.inNet ? Math.ceil(dt / 0.002) : 1, Math.ceil((sp * dt) / 0.04));
     const h = dt / n;
     for (let i = 0; i < n; i++) {
       this.substep(h, world);
@@ -279,24 +281,75 @@ export class Puck {
 
       // net box
       const u = s * this.x; // distance past center towards this goal
-      const inBox = u > RINK.GOAL_X && u < RINK.GOAL_X + GOAL.DEPTH && Math.abs(this.z) < GOAL.HW && this.y < GOAL.H;
+      const inBox = u > RINK.GOAL_X && Math.abs(this.z) < GOAL.HW && this.y < GOAL.H && u - RINK.GOAL_X < netDepth(this.z, this.y);
       if (this.inNet === s) {
-        // inside the net: the mesh absorbs energy (time-based, so it does not depend
-        // on how many sub-steps a fast puck uses) and keeps the puck inside
-        const k = Math.exp(-h * 3);
+        // inside the net: the mesh is soft. Past its resting shape it pushes back like
+        // a heavily damped spring (stiffening as it stretches), so a hard shot bulges
+        // the back of the net, dies and drops instead of bouncing off a wall.
+        const lx = u - RINK.GOAL_X;
+        const lz = s * this.z;
+        const ly = this.y;
+        const d = netDepth(lz, ly) - r;
+        const pen = lx - d;
+        if (pen > 0) {
+          // outward normal of the net surface f = x - netDepth(z, y), in local coords
+          const e = 0.01;
+          const gz = -(netDepth(lz + e, ly) - netDepth(lz - e, ly)) / (2 * e);
+          const gy = -(netDepth(lz, ly + e) - netDepth(lz, ly - e)) / (2 * e);
+          const inv = 1 / Math.hypot(1, gy, gz);
+          const nx = s * inv; // back to world: local x and z are flipped for s < 0
+          const ny = gy * inv;
+          const nz = s * gz * inv;
+          const p = pen * inv;
+          const vn = this.vx * nx + this.vy * ny + this.vz * nz;
+          const f = Math.max(0, NET_K * p * (1 + (p / 0.22) * (p / 0.22)) + NET_C * vn);
+          this.vx -= f * nx * h;
+          this.vy -= f * ny * h;
+          this.vz -= f * nz * h;
+          // the mesh grabs the puck: sliding along it is slowed hard
+          const g = Math.exp(-h * 6);
+          const vt = vn;
+          this.vx = (this.vx - vt * nx) * g + vt * nx;
+          this.vy = (this.vy - vt * ny) * g + vt * ny;
+          this.vz = (this.vz - vt * nz) * g + vt * nz;
+          // the mesh lets go gently: it never flings the puck back out
+          const vb = this.vx * nx + this.vy * ny + this.vz * nz;
+          if (vb < -NET_RELEASE) {
+            const dv = -NET_RELEASE - vb;
+            this.vx += dv * nx;
+            this.vy += dv * ny;
+            this.vz += dv * nz;
+          }
+          // it can only stretch so far (hardly at all down at the skirt)
+          const pm = netGive(ly);
+          if (p > pm) {
+            this.x -= nx * (p - pm);
+            this.y -= ny * (p - pm);
+            this.z -= nz * (p - pm);
+            if (vn > 0) {
+              this.vx -= vn * nx;
+              this.vy -= vn * ny;
+              this.vz -= vn * nz;
+            }
+          }
+          if (vn > 3 && !this.netHitT) {
+            this.netHitT = 0.3;
+            this.events.push({ type: 'netBack', power: vn });
+          }
+        }
+        if (this.netHitT) this.netHitT = Math.max(0, this.netHitT - h);
+        // drag from rubbing on the mesh, and on the skirt along the ice
+        const k = Math.exp(-h * (this.y < 0.02 ? 2.5 : 0.8));
         this.vx *= k;
         this.vz *= k;
-        if (u > RINK.GOAL_X + GOAL.DEPTH - r) {
-          this.x = s * (RINK.GOAL_X + GOAL.DEPTH - r);
-          this.vx = -this.vx * 0.1;
-        }
+        // the side mesh near the posts and the roof are firm
         if (Math.abs(this.z) > GOAL.HW - r) {
           this.z = Math.sign(this.z) * (GOAL.HW - r);
           this.vz = -this.vz * 0.1;
         }
         if (this.y > GOAL.H - r) {
           this.y = GOAL.H - r;
-          this.vy = 0;
+          this.vy = Math.min(0, this.vy);
         }
         // once in, it stays in: make sure the whole puck is over the line
         if (u < RINK.GOAL_X + r + 0.01) {
@@ -325,7 +378,8 @@ export class Puck {
         this.vx *= 0.5;
         this.vz *= 0.5;
       } else {
-        this.x = s * (RINK.GOAL_X + GOAL.DEPTH + 0.001);
+        // off the outside of the curved back of the net
+        this.x = s * (RINK.GOAL_X + netDepth(this.z, this.y) + 0.001);
         this.vx = -this.vx * 0.3;
         this.vz *= 0.6;
       }
@@ -333,6 +387,11 @@ export class Puck {
     }
   }
 }
+
+// soft net: spring stiffness (1/s^2) and damping (1/s) per unit stretch
+const NET_K = 700;
+const NET_C = 100;
+const NET_RELEASE = 0.8; // fastest the stretched mesh pushes the puck back (m/s)
 
 // Ballistic launch velocity to reach a target point at a given horizontal speed.
 export function launchVelocity(fromX, fromY, fromZ, toX, toY, toZ, speed) {

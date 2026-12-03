@@ -3,7 +3,7 @@
 <style>html,body{margin:0;height:100%;background:#9aa8b8;overflow:hidden}#ui{position:fixed;left:8px;top:8px;font:13px system-ui;background:#fffc;padding:6px 8px;border-radius:6px}</style></head>
 <body><div id="ui">
 <select id="team"></select>
-<select id="pose"><option>idle</option><option>skate</option><option>stickhandle</option><option>windup</option><option>follow</option><option>slap</option><option>back</option><option>stop</option><option>turn</option><option>celebrate</option><option>down</option><option>butterfly</option></select>
+<select id="pose"><option>idle</option><option>skate</option><option>stickhandle</option><option>windup</option><option>follow</option><option>slap</option><option>back</option><option>stop</option><option>turn</option><option>celebrate</option><option>down</option><option>faceoff</option><option>butterfly</option></select>
 <label><input type="checkbox" id="spin" checked> spin</label> <label><input type="checkbox" id="lefty"> left shot</label>
 </div>
 <script type="module">
@@ -58,7 +58,7 @@ function frame(now) {
   const dt = fixedT ? 1 / 60 : Math.min(0.05, (now - last) / 1000); last = now; t += dt;
   const pose = document.getElementById('pose').value;
   const side = document.getElementById('lefty').checked ? 1 : -1; sk.side = side;
-  Object.assign(sk.anim, { windup: 0, follow: 0, stop: 0, twist: 0 }); sk.backskating = false; sk.celebrate = false; sk.state = 'play'; sk.puck = false;
+  Object.assign(sk.anim, { windup: 0, follow: 0, stop: 0, twist: 0, faceoff: 0 }); sk.backskating = false; sk.celebrate = false; sk.state = 'play'; sk.puck = false;
   let speed = 0, lx = side * 0.38, lz = 1.0, ly = 0.02;
   if (pose === 'skate' || pose === 'stickhandle') speed = 7.5;
   if (pose === 'back') { speed = 4; sk.backskating = true; }
@@ -70,6 +70,8 @@ function frame(now) {
   if (pose === 'turn') { speed = 7; sk.anim.twist = +(q.get('tw') || 0.25); }
   if (pose === 'celebrate') sk.celebrate = true;
   if (pose === 'down') sk.state = 'down';
+  sk.anim.faceoff = pose === 'faceoff' ? +(q.get('fo') || 1) : 0;
+  if (pose === 'faceoff') { lx = side * 0.06; lz = 1.32; }
   sk.vz = speed; sk.anim.stride += (1.2 + speed * 0.95) * dt;
   sk.blade.lx = lx; sk.blade.lz = lz; sk.blade.ly = ly;
   gk.butterfly = q.get('b') ? +q.get('b') : pose === 'butterfly' ? 0.5 + 0.5 * Math.sin(t * 1.5) : 0;

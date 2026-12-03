@@ -59,6 +59,47 @@ export const LAST_NAMES = ['Blade', 'Frost', 'Slapper', 'Deke', 'Ricochet', 'Puc
 
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
+
+// ---- net shape (shared by the puck physics and the net mesh)
+// Seen from above the net is a rounded "D": the base frame swings back from the
+// posts to the full depth, the top frame is rounder and only about half as deep,
+// and the mesh slopes between them. Coordinates are local to one goal: x is the
+// distance behind the goal line, z across the mouth, y up.
+const NET_TOP_DEPTH = 0.55;
+const supEll = (a, p) => Math.pow(Math.max(0, 1 - Math.pow(Math.min(1, a), p)), 1 / p);
+export function netDepth(z, y) {
+  const a = Math.abs(z) / GOAL.HW;
+  const t = clamp(y / GOAL.H, 0, 1);
+  const base = GOAL.DEPTH * supEll(a, 5);
+  const top = GOAL.DEPTH * NET_TOP_DEPTH * supEll(a, 4);
+  // the mesh hangs a little, so it stays deep for the lower part of the net
+  const k = t * t * (3 - 2 * t);
+  return base + (top - base) * k;
+}
+// How far the mesh can stretch at a height: the bottom is the padded skirt and
+// base frame, which barely give; above that the mesh bellies out freely.
+export function netGive(y) {
+  const t = clamp(y / 0.28, 0, 1);
+  return 0.03 + 0.31 * t * t * (3 - 2 * t);
+}
+// A point on the net surface from (theta, v): theta -PI/2..PI/2 runs post to post
+// round the back, v 0..1 runs from the ice up to the top frame.
+export function netPoint(theta, v, out) {
+  const c = Math.cos(theta);
+  const s = Math.sin(theta);
+  const y = v * GOAL.H;
+  const k = v * v * (3 - 2 * v);
+  const pb = 5;
+  const pt = 4;
+  const xb = GOAL.DEPTH * Math.pow(Math.abs(c), 2 / pb);
+  const zb = GOAL.HW * Math.sign(s) * Math.pow(Math.abs(s), 2 / pb);
+  const xt = GOAL.DEPTH * NET_TOP_DEPTH * Math.pow(Math.abs(c), 2 / pt);
+  const zt = GOAL.HW * Math.sign(s) * Math.pow(Math.abs(s), 2 / pt);
+  out.x = xb + (xt - xb) * k;
+  out.y = y;
+  out.z = zb + (zt - zb) * k;
+  return out;
+}
 export const wrapAngle = (a) => {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;

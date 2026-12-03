@@ -43,7 +43,7 @@ function put(o, pl, a, b, k) {
 
 const KEEP = 7; // seconds of history
 const BEFORE = 4.2; // replay starts this long before the goal
-const AFTER = 0.7; // ...and runs this long after it
+const AFTER = 1.2; // ...and runs this long after it, so the puck is seen settling in the net
 const SLOW_FROM = 1.3; // last part before the goal plays in slow motion
 
 export class Replay {
@@ -76,7 +76,7 @@ export class Replay {
     const g = this.game;
     if (this.active) return;
     const t = g.time;
-    if (t - this.lastAt < 1 / 40) return;
+    if (t - this.lastAt < 1 / 61) return; // every frame, so the net impact is not missed
     this.lastAt = t;
     this.frames.push({ t, d: this.snapshot() });
     while (this.frames.length && t - this.frames[0].t > KEEP) this.frames.shift();
@@ -112,8 +112,10 @@ export class Replay {
   // advance playback; returns false when it has finished
   tick(dt) {
     if (!this.active) return false;
-    const slow = this.t > this.goalAt - SLOW_FROM && this.t < this.goalAt + 0.25;
-    this.t += dt * (slow ? 0.4 : 1);
+    // slow motion from just before the goal until the net has caught the puck
+    const slow = this.t > this.goalAt - SLOW_FROM && this.t < this.goalAt + 0.45;
+    this.rate = slow ? 0.4 : 1;
+    this.t += dt * this.rate;
     const c = this.clip;
     if (this.t >= c[c.length - 1].t) {
       this.stop();

@@ -121,6 +121,11 @@ export class Audio {
         this.tone({ freq: 2810, dur: 0.45, gain: 0.2 });
         this.tone({ freq: 4120, dur: 0.25, gain: 0.08 });
         break;
+      case 'netBack':
+        // soft swish of the mesh catching the puck
+        this.noiseBurst({ dur: 0.22, freq: 1400, q: 0.6, gain: 0.12 + p * 0.25 });
+        this.noiseBurst({ dur: 0.12, freq: 260, q: 0.8, type: 'lowpass', gain: 0.1 + p * 0.2 });
+        break;
       case 'pad':
         this.noiseBurst({ dur: 0.1, freq: 600, q: 1, gain: 0.5 });
         break;

@@ -383,7 +383,7 @@ export class Game {
         let x;
         let z;
         if (i === 0) {
-          x = dot.x - a * 1.0;
+          x = dot.x - a * 1.35; // blades meet on the dot
           z = dot.z;
         } else if (sk.role === 'D') {
           x = dot.x - a * 5.5;
@@ -399,6 +399,8 @@ export class Game {
         }
         sk.state = 'skate';
         sk.teleport(x, z, face);
+        // the centers bend right down over the dot; everyone else sets in a ready crouch
+        sk.drawPose = i === 0 ? 1 : 0.55;
         sk.input = emptyInput();
         sk.ai.plan = null;
       });
@@ -1445,6 +1447,7 @@ export class Game {
         this.excitement = Math.min(1, this.excitement + 0.5);
         this.message('', 'DING! Off the post!', '#ffd54f', 1.2);
       } else if (e.type === 'net') this.sound('boards', { power: 2 });
+      else if (e.type === 'netBack') this.sound('netBack', { power: e.power });
       else if (e.type === 'block') this.sound('hit', { power: 2 });
     }
     puck.events.length = 0;

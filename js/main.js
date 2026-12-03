@@ -1561,6 +1561,8 @@ function frame(now) {
   updateMarker(now / 1000);
   updateAimTarget(now / 1000);
   updateGoalFx(dt, now / 1000);
+  // replays play back in slow motion, so the net wobbles at the replay's pace
+  arena.updateNets(game ? game.puck : null, game && game.replay.active ? dt * (game.replay.rate || 1) : dt);
   updateNameTags();
   updateCamera(dt);
   arena.jumboGroup.visible = !(game && camMode === 2);

@@ -12,8 +12,8 @@ import { instantiate, loadPlayerModels, playerModelsReady } from './players.js';
 // Local frame of every character: +Z forward, +X the character's left, Y up.
 
 // Life size: the models are ~1.85 m players on a regulation rink with 4 ft nets.
-export const SKATER_SCALE = 1.0;
-export const GOALIE_SCALE = 1.0;
+export const SKATER_SCALE = 1.12;
+export const GOALIE_SCALE = 1.05;
 
 // Where the glove's fist closes, from the wrist (see GS and GRIP in build_players.py):
 // along the hand and toward the palm. The stick shaft runs through this point.
@@ -296,11 +296,13 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       const back = st.backT;
 
       // ---- hips: crouch with speed and when loading a shot, sway over the glide leg
-      const crouch = 0.15 + 0.05 * amt + 0.07 * w + 0.12 * stop + 0.05 * back;
+      // faceoff: knees deep, hips back, chest out over the dot (1 = center taking the draw)
+      const fo = clamp(an.faceoff || 0, 0, 1);
+      const crouch = 0.15 + 0.05 * amt + 0.07 * w + 0.12 * stop + 0.05 * back + 0.25 * fo;
       const sway = -Math.sin(ph) * 0.045 * amt * (1 - back * 0.6);
       const hx = sway + side * 0.06 * w - side * 0.05 * fol;
       const hy = 1.0 - crouch + Math.cos(ph * 2) * 0.012 * amt;
-      const hz = -0.03 * stop - 0.02 * back;
+      const hz = -0.03 * stop - 0.02 * back - 0.1 * fo;
       const stopYaw = (an.stopSide || 1) * 0.95 * stop;
       const hipYaw = Math.sin(ph) * 0.13 * amt * (1 - back) + side * 0.28 * w - side * 0.22 * fol + stopYaw;
       yawPitch(qa, hipYaw, 0.12 + 0.1 * amt, Math.sin(ph) * 0.05 * amt);
@@ -311,6 +313,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       lean = lerp(lean, 0.2 + 0.1 * amt, back);
       lean = lerp(lean, -0.02, stop);
       lean += 0.1 * w + 0.16 * fol;
+      lean = lerp(lean, 0.98, fo);
       const tw = -hipYaw * 0.75 + side * 0.62 * w - side * 0.45 * fol + turn * 0.3 + stopYaw * 0.15;
       yawPitch(qa, hipYaw + (tw - hipYaw) * 0.45, lean * 0.6);
       rig.rotate('spine', qa);
@@ -319,7 +322,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       const look = clamp(an.look || 0, -0.9, 0.9);
       yawPitch(qa, tw * 0.6 + look * 0.4, lean * 0.4);
       rig.rotate('neck', qa);
-      yawPitch(qa, look + tw * 0.2 - hipYaw * 0.1, -0.06 + 0.12 * fol);
+      yawPitch(qa, look + tw * 0.2 - hipYaw * 0.1, -0.06 + 0.12 * fol + 0.25 * fo);
       rig.rotate('head', qa);
       rig.refreshAll();
 
@@ -340,6 +343,10 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
         // shots: plant the back leg wide, then push onto the front one
         f[0] += s * 0.04 * w;
         f[2] += (s === side ? -0.06 : 0.05) * w;
+        // faceoff: feet wider than the shoulders, toes turned a little out
+        f[0] += s * 0.12 * fo;
+        f[2] += 0.02 * fo;
+        f[3] += s * 0.18 * fo;
         placeLeg(n, s, f, 0.12 + 0.1 * stop);
       }
 
@@ -363,6 +370,10 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       T.x += -side * 0.06 * fol;
       T.y += 0.14 * fol;
       if (sk.pokeT > 0) T.z += 0.18 * Math.sin((sk.pokeT / 0.32) * Math.PI);
+      // faceoff: top hand low and forward, forearm resting just above the knee
+      T.y -= 0.12 * fo;
+      T.z += 0.14 * fo;
+      T.x += side * 0.04 * fo;
       // forehand: toward the middle and forward; square to the target while shooting
       df.set(-side * 0.75, 0, 0.66).lerp(v1.set(-side * 0.25, 0, 1), Math.max(w, fol)).normalize();
       // stickhandling: the blade trails the puck, cupping it forehand then backhand
@@ -416,7 +427,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       pole.set(sTop * 1, -0.35, -0.45);
       gripOn(top, gripPt, shaftDown, pole, grip);
       // bottom hand slides down the shaft (both hands always stay on the stick)
-      let slide = 0.42 + 0.08 * w + 0.06 * fol;
+      let slide = 0.42 + 0.08 * w + 0.06 * fol + 0.14 * fo; // choked down for a draw
       {
         // slide up the shaft if the fist can't reach that far down it
         const sh = rig.pos('upperarm_' + bot);

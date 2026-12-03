@@ -120,6 +120,9 @@ export class Skater {
     this.anim.follow = Math.max(0, this.anim.follow - dt * 3);
     this.anim.stop = Math.max(0, this.anim.stop - dt * 4);
     this.anim.accel = Math.max(0, this.anim.accel - dt * 3);
+    // faceoff stance: crouch in while the linesman holds the puck, spring up on the drop
+    const foT = game.state === 'faceoff' ? this.drawPose || 0 : 0;
+    this.anim.faceoff = lerp(this.anim.faceoff || 0, foT, 1 - Math.exp(-dt * (foT > (this.anim.faceoff || 0) ? 4 : 9)));
     this.backskating = false;
 
     let speed = this.speed;
@@ -284,6 +287,14 @@ export class Skater {
       lz -= w * 0.65;
       ly += w * w * 0.55;
     }
+    const fo = this.anim.faceoff || 0;
+    if (fo > 0.01 && !hasPuck) {
+      // faceoff: blade flat on the ice right beside the dot
+      const k = Math.min(1, fo / 0.55);
+      lx = lerp(lx, this.side * 0.06 * fo, k);
+      lz = lerp(lz, 1.32, k);
+      ly = 0.02;
+    }
     if (this.sweep) {
       // release: whip the blade forward through the puck
       const k = 1 - this.sweep.t / this.sweep.dur;
@@ -404,21 +415,26 @@ export class Skater {
     let tx = netX;
     const angToNet = Math.atan2(netX - puck.x, tz - puck.z);
     const off = angleTo(this.facing, angToNet);
-    if (Math.abs(off) > 1.45 || a * (netX - puck.x) < 0.4) {
-      // net is behind us: shoot where we are facing
+    // net off to the side (cutting across, backhand): still shoot at it, just a
+    // touch weaker and less accurate. Only a net that is truly behind us (or a
+    // puck behind the goal line) sends the shot where we are facing.
+    const so = clamp((Math.abs(off) - 1.2) / 1.1, 0, 1);
+    const sideOn = so * so * (3 - 2 * so);
+    if (Math.abs(off) > 2.45 || a * (netX - puck.x) < 0.4) {
       tx = puck.x + Math.sin(this.facing) * 20;
       tz = puck.z + Math.cos(this.facing) * 20;
       ty = 0.3 + power * 0.8;
     }
-    const isSlap = power > 0.6;
-    const speed = lerp(20, isSlap ? 46 : 36, Math.pow(power, 1.1)) * sk.shot;
+    const isSlap = power > 0.6 && sideOn < 0.5;
+    const speed = lerp(20, isSlap ? 46 : 36, Math.pow(power, 1.1)) * sk.shot * (1 - 0.18 * sideOn);
     const v = launchVelocity(puck.x, 0.03, puck.z, tx, ty, tz, speed);
     // accuracy error grows with power and skating speed
     // shot spread: your own shots are much tighter so you can pick corners
     const err = this.controlled
       ? (0.004 + power * 0.008 + this.speed * 0.0008) * (1.25 - sk.acc) * 2.2
       : (0.02 + power * 0.045 + this.speed * 0.002) * (1.25 - sk.acc);
-    const e = rand(-err, err);
+    const errS = err * (1 + 0.6 * sideOn);
+    const e = rand(-errS, errS);
     const c = Math.cos(e);
     const s = Math.sin(e);
     const vx = v.vx * c - v.vz * s;
@@ -427,7 +443,7 @@ export class Skater {
     puck.y = 0.03;
     puck.vx = vx + this.vx * 0.25;
     puck.vz = vz + this.vz * 0.25;
-    puck.vy = clamp(v.vy + rand(-err, err) * (this.controlled ? 2 : 6), 0, 10);
+    puck.vy = clamp(v.vy + rand(-errS, errS) * (this.controlled ? 2 : 6), 0, 10);
     puck.spin = rand(-30, 30);
     puck.touch(this);
     puck.shooter = this;

@@ -1,5 +1,5 @@
 import * as THREE from '../../vendor/three.module.js';
-import { RINK, GOAL, DOTS } from '../core/constants.js';
+import { RINK, GOAL, DOTS, PUCK, netDepth, netPoint } from '../core/constants.js';
 
 // ---------- geometry helpers ----------
 
@@ -232,101 +232,276 @@ function makeAdTexture() {
   return t;
 }
 
+// Knotted nylon netting: square mesh with slightly thicker knots, white on clear.
 function makeNetTexture() {
   const c = document.createElement('canvas');
-  c.width = c.height = 128;
+  c.width = c.height = 256;
   const ctx = c.getContext('2d');
-  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-  ctx.lineWidth = 4;
-  for (let i = 0; i <= 128; i += 16) {
+  const n = 4; // cells per tile
+  const step = 256 / n;
+  // faint haze between the strands: from a distance a real net reads as a soft white veil
+  ctx.fillStyle = 'rgba(255,255,255,0.1)';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.strokeStyle = 'rgba(250,250,246,1)';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  for (let i = 0; i <= n; i++) {
+    const p = i * step;
     ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 128);
-    ctx.moveTo(0, i);
-    ctx.lineTo(128, i);
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, 256);
+    ctx.moveTo(0, p);
+    ctx.lineTo(256, p);
     ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(255,255,255,1)';
+  for (let i = 0; i <= n; i++) {
+    for (let j = 0; j <= n; j++) {
+      ctx.beginPath();
+      ctx.arc(i * step, j * step, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   const t = new THREE.CanvasTexture(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
 
 // ---------- goal ----------
 
+const NET_CELL = 0.06; // mesh opening (m)
+const NET_TH = 56; // segments post to post round the back
+const NET_V = 18; // segments from the ice to the top frame
+const FIRE_RED = 0xce1620; // fire-engine red frame
+
 function buildGoal(side) {
   const g = new THREE.Group();
-  const red = new THREE.MeshStandardMaterial({ color: 0xd0102a, roughness: 0.35, metalness: 0.4 });
-  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+  const red = new THREE.MeshPhysicalMaterial({ color: FIRE_RED, roughness: 0.32, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.08 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.85 });
   const netTex = makeNetTexture();
-  netTex.repeat.set(6, 6);
-  const netMat = new THREE.MeshStandardMaterial({ map: netTex, transparent: true, alphaTest: 0.3, side: THREE.DoubleSide, roughness: 1 });
+  const netMat = new THREE.MeshStandardMaterial({
+    map: netTex,
+    color: 0xffffff,
+    transparent: true,
+    alphaTest: 0.04,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    roughness: 0.95,
+  });
+  const tmp = new THREE.Vector3();
 
-  const postGeo = new THREE.CylinderGeometry(GOAL.POST_R, GOAL.POST_R, GOAL.H, 12);
+  // ---- frame: posts and crossbar, then the curved back frame top and bottom
+  const postGeo = new THREE.CylinderGeometry(GOAL.POST_R, GOAL.POST_R, GOAL.H, 16);
   for (const z of [-GOAL.HW, GOAL.HW]) {
     const p = new THREE.Mesh(postGeo, red);
     p.position.set(0, GOAL.H / 2, z);
     p.castShadow = true;
     g.add(p);
   }
-  const bar = new THREE.Mesh(new THREE.CylinderGeometry(GOAL.POST_R, GOAL.POST_R, GOAL.HW * 2 + 0.06, 12), red);
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(GOAL.POST_R, GOAL.POST_R, GOAL.HW * 2 + 0.06, 16), red);
   bar.rotation.x = Math.PI / 2;
   bar.position.set(0, GOAL.H, 0);
   bar.castShadow = true;
   g.add(bar);
+  const frameCurve = (v, inset = 0) => {
+    const pts = [];
+    for (let i = 0; i <= 40; i++) {
+      netPoint(-Math.PI / 2 + (Math.PI * i) / 40, v, tmp);
+      pts.push(new THREE.Vector3(tmp.x * (1 - inset), tmp.y, tmp.z * (1 - inset * 0.3)));
+    }
+    return new THREE.CatmullRomCurve3(pts);
+  };
+  const topCurve = frameCurve(1);
+  topCurve.points.forEach((p) => (p.y = GOAL.H - 0.01));
+  const top = new THREE.Mesh(new THREE.TubeGeometry(topCurve, 60, 0.019, 10, false), red);
+  top.castShadow = true;
+  g.add(top);
+  const baseCurve = frameCurve(0);
+  baseCurve.points.forEach((p) => (p.y = 0.03));
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(baseCurve, 60, 0.028, 10, false), red));
+  // the back brace from the top frame down to the base
+  const brace = new THREE.CatmullRomCurve3([0, 0.35, 0.7, 1].map((v) => netPoint(0, v, new THREE.Vector3())));
+  brace.points[0].y = 0.03;
+  brace.points[3].y = GOAL.H - 0.01;
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(brace, 16, 0.016, 8, false), red));
 
-  // base frame (white) on the ice, curved back
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.02, -GOAL.HW),
-    new THREE.Vector3(GOAL.DEPTH * 0.75, 0.02, -GOAL.HW * 0.95),
-    new THREE.Vector3(GOAL.DEPTH, 0.02, 0),
-    new THREE.Vector3(GOAL.DEPTH * 0.75, 0.02, GOAL.HW * 0.95),
-    new THREE.Vector3(0, 0.02, GOAL.HW),
-  ]);
-  const base = new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.025, 8, false), white);
-  g.add(base);
-  const topCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, GOAL.H, -GOAL.HW),
-    new THREE.Vector3(GOAL.DEPTH * 0.45, GOAL.H * 0.92, -GOAL.HW * 0.9),
-    new THREE.Vector3(GOAL.DEPTH * 0.55, GOAL.H * 0.9, 0),
-    new THREE.Vector3(GOAL.DEPTH * 0.45, GOAL.H * 0.92, GOAL.HW * 0.9),
-    new THREE.Vector3(0, GOAL.H, GOAL.HW),
-  ]);
-  g.add(new THREE.Mesh(new THREE.TubeGeometry(topCurve, 30, 0.02, 8, false), red));
-
-  // net: lofted surface between top curve and base curve
-  const segs = 30;
-  const pos = [];
-  const uv = [];
-  const idx = [];
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const a = topCurve.getPoint(t);
-    const b = curve.getPoint(t);
-    pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
-    uv.push(t * 3, 1, t * 3, 0);
+  // ---- white padded skirt round the inside of the base
+  {
+    const pos = [];
+    const idx = [];
+    const SK = 0.16;
+    for (let i = 0; i <= NET_TH; i++) {
+      const th = -Math.PI / 2 + (Math.PI * i) / NET_TH;
+      for (const y of [0.005, SK]) {
+        netPoint(th, y / GOAL.H, tmp);
+        pos.push(tmp.x * 0.97 - 0.01, y, tmp.z * 0.985);
+      }
+    }
+    for (let i = 0; i < NET_TH; i++) {
+      const k = i * 2;
+      idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    sg.setIndex(idx);
+    sg.computeVertexNormals();
+    const skirt = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ color: 0xf6f6f2, roughness: 0.9, side: THREE.DoubleSide }));
+    skirt.receiveShadow = true;
+    g.add(skirt);
   }
-  for (let i = 0; i < segs; i++) {
-    const k = i * 2;
-    idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+
+  // ---- netting: sides and back as one sheet, posts to posts, ice to top frame
+  const cols = NET_TH + 1;
+  const rows = NET_V + 1;
+  const rest = new Float32Array(cols * rows * 3);
+  const nrm = new Float32Array(cols * rows * 3);
+  const pin = new Float32Array(cols * rows);
+  const uv = new Float32Array(cols * rows * 2);
+  // arc length along the base for the texture, so every cell is the same size
+  let arc = 0;
+  const prev = new THREE.Vector3();
+  for (let i = 0; i < cols; i++) {
+    const th = -Math.PI / 2 + (Math.PI * i) / NET_TH;
+    netPoint(th, 0.5, tmp);
+    if (i > 0) arc += tmp.distanceTo(prev);
+    prev.copy(tmp);
+    for (let j = 0; j < rows; j++) {
+      const v = j / NET_V;
+      netPoint(th, v, tmp);
+      const k = j * cols + i;
+      rest.set([tmp.x, tmp.y, tmp.z], k * 3);
+      uv[k * 2] = arc / (NET_CELL * 4);
+      uv[k * 2 + 1] = tmp.y / (NET_CELL * 4);
+      // pinned to the frame along the top, the base and the posts
+      const edge = Math.min(1, v / 0.06) * Math.min(1, (1 - v) / 0.1) * Math.min(1, (Math.PI / 2 - Math.abs(th)) / 0.22);
+      pin[k] = edge * edge * (3 - 2 * edge);
+    }
+  }
+  const idx = [];
+  for (let j = 0; j < NET_V; j++) {
+    for (let i = 0; i < NET_TH; i++) {
+      const a = j * cols + i;
+      idx.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
+    }
   }
   const ng = new THREE.BufferGeometry();
-  ng.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  ng.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  ng.setAttribute('position', new THREE.BufferAttribute(rest.slice(), 3));
+  ng.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   ng.setIndex(idx);
   ng.computeVertexNormals();
-  g.add(new THREE.Mesh(ng, netMat));
-  // top net
-  const topShape = new THREE.Shape();
-  const tp = topCurve.getPoints(20);
-  topShape.moveTo(tp[0].x, tp[0].z);
-  tp.forEach((p) => topShape.lineTo(p.x, p.z));
-  const top = new THREE.Mesh(new THREE.ShapeGeometry(topShape), netMat);
-  top.rotation.x = Math.PI / 2;
-  top.position.y = GOAL.H - 0.04;
-  g.add(top);
+  // outward normals for the bulge
+  const n0 = ng.attributes.normal.array;
+  for (let k = 0; k < cols * rows; k++) {
+    let nx = n0[k * 3];
+    let ny = n0[k * 3 + 1];
+    let nz = n0[k * 3 + 2];
+    if (nx * rest[k * 3] + nz * rest[k * 3 + 2] < 0) {
+      nx = -nx;
+      ny = -ny;
+      nz = -nz;
+    }
+    nrm.set([nx, ny * 0.3, nz], k * 3);
+  }
+  const net = new THREE.Mesh(ng, netMat);
+  net.renderOrder = 2;
+  g.add(net);
+
+  // ---- roof: from the crossbar back to the top frame
+  {
+    const pos = [];
+    const ruv = [];
+    const ridx = [];
+    const RW = 6;
+    for (let i = 0; i <= NET_TH; i++) {
+      const th = -Math.PI / 2 + (Math.PI * i) / NET_TH;
+      netPoint(th, 1, tmp);
+      for (let j = 0; j <= RW; j++) {
+        const w = j / RW;
+        const x = tmp.x * w;
+        pos.push(x, GOAL.H - 0.015, tmp.z);
+        ruv.push(tmp.z / (NET_CELL * 4), x / (NET_CELL * 4));
+      }
+    }
+    for (let i = 0; i < NET_TH; i++) {
+      for (let j = 0; j < RW; j++) {
+        const a = i * (RW + 1) + j;
+        ridx.push(a, a + 1, a + RW + 1, a + 1, a + RW + 2, a + RW + 1);
+      }
+    }
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    rg.setAttribute('uv', new THREE.Float32BufferAttribute(ruv, 2));
+    rg.setIndex(ridx);
+    rg.computeVertexNormals();
+    const roof = new THREE.Mesh(rg, netMat);
+    roof.renderOrder = 2;
+    g.add(roof);
+  }
 
   g.position.set(side * RINK.GOAL_X, 0, 0);
   if (side < 0) g.rotation.y = Math.PI;
+
+  // ---- the mesh bellies out round the puck and wobbles back after it lets go.
+  // Driven only by where the puck is drawn, so goal replays show it too.
+  const st = { amp: 0, vel: 0, cy: 0.5, cz: 0 };
+  const posAttr = ng.attributes.position;
+  const P = posAttr.array;
+  let idle = true;
+  g.userData.updateNet = (puck, dt) => {
+    let target = 0;
+    if (puck) {
+      const lx = side * puck.x - RINK.GOAL_X;
+      const lz = side * puck.z;
+      const ly = puck.y;
+      if (lx > 0 && Math.abs(lz) < GOAL.HW + 0.05 && ly < GOAL.H + 0.05) {
+        const pen = lx + PUCK.R - netDepth(lz, ly);
+        if (pen > 0) {
+          target = pen + 0.01;
+          st.cy = ly;
+          st.cz = lz;
+        }
+      }
+    }
+    if (target >= st.amp) {
+      st.amp = target;
+      st.vel = 0;
+    } else {
+      // springy nylon: settles back with a couple of shrinking wobbles
+      const w = 24;
+      const acc = -w * w * (st.amp - target) - 2 * 0.22 * w * st.vel;
+      const h = Math.min(dt, 1 / 30);
+      st.vel += acc * h;
+      st.amp += st.vel * h;
+      st.amp = Math.max(target, st.amp);
+      if (st.amp < 0.002 && Math.abs(st.vel) < 0.02 && target === 0) {
+        st.amp = 0;
+        st.vel = 0;
+      }
+    }
+    if (st.amp === 0 && idle) return;
+    idle = st.amp === 0;
+    const sig = 0.16 + st.amp * 0.9;
+    const inv = 1 / (sig * sig);
+    const cx = netDepth(st.cz, st.cy);
+    for (let k = 0; k < cols * rows; k++) {
+      const rx = rest[k * 3];
+      const ry = rest[k * 3 + 1];
+      const rz = rest[k * 3 + 2];
+      let d = 0;
+      if (st.amp > 0) {
+        const dx = rx - cx;
+        const dy = ry - st.cy;
+        const dz = rz - st.cz;
+        d = st.amp * Math.exp(-(dx * dx + dy * dy + dz * dz) * inv) * pin[k];
+      }
+      P[k * 3] = rx + nrm[k * 3] * d;
+      P[k * 3 + 1] = ry + nrm[k * 3 + 1] * d;
+      P[k * 3 + 2] = rz + nrm[k * 3 + 2] * d;
+    }
+    posAttr.needsUpdate = true;
+  };
   return g;
 }
 
@@ -586,5 +761,6 @@ export function buildRink(scene, renderer) {
   fill.position.set(-10, 20, -15);
   scene.add(fill);
 
-  return { crowd, jumbo, jumboGroup: jumbo.group };
+  const updateNets = (puck, dt) => goals.forEach((g) => g.userData.updateNet(puck, dt));
+  return { crowd, jumbo, jumboGroup: jumbo.group, updateNets };
 }
