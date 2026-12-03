@@ -3,7 +3,7 @@
 <style>html,body{margin:0;height:100%;background:#9aa8b8;overflow:hidden}#ui{position:fixed;left:8px;top:8px;font:13px system-ui;background:#fffc;padding:6px 8px;border-radius:6px}</style></head>
 <body><div id="ui">
 <select id="team"></select>
-<select id="pose"><option>idle</option><option>skate</option><option>stickhandle</option><option>windup</option><option>follow</option><option>slap</option><option>back</option><option>stop</option><option>celebrate</option><option>down</option><option>butterfly</option></select>
+<select id="pose"><option>idle</option><option>skate</option><option>stickhandle</option><option>windup</option><option>follow</option><option>slap</option><option>back</option><option>stop</option><option>turn</option><option>celebrate</option><option>down</option><option>butterfly</option></select>
 <label><input type="checkbox" id="spin" checked> spin</label> <label><input type="checkbox" id="lefty"> left shot</label>
 </div>
 <script type="module">
@@ -44,6 +44,7 @@ function build() {
   model = createSkaterModel(team, 53, document.getElementById('lefty').checked);
   goalie = createGoalieModel(team);
   scene.add(model.root, goalie.root);
+  window.__model = model; window.__goalie = goalie;
   const hide = (q.get('hide') || '').split(',');
   for (const r of [model.root, goalie.root]) r.traverse((o) => { if (o.isMesh && hide.includes(o.name)) o.visible = false; });
 }
@@ -57,7 +58,7 @@ function frame(now) {
   const dt = fixedT ? 1 / 60 : Math.min(0.05, (now - last) / 1000); last = now; t += dt;
   const pose = document.getElementById('pose').value;
   const side = document.getElementById('lefty').checked ? 1 : -1; sk.side = side;
-  Object.assign(sk.anim, { windup: 0, follow: 0, stop: 0 }); sk.backskating = false; sk.celebrate = false; sk.state = 'play'; sk.puck = false;
+  Object.assign(sk.anim, { windup: 0, follow: 0, stop: 0, twist: 0 }); sk.backskating = false; sk.celebrate = false; sk.state = 'play'; sk.puck = false;
   let speed = 0, lx = side * 0.38, lz = 0.86, ly = 0.02;
   if (pose === 'skate' || pose === 'stickhandle') speed = 7.5;
   if (pose === 'back') { speed = 4; sk.backskating = true; }
@@ -66,6 +67,7 @@ function frame(now) {
   if (pose === 'windup') { sk.puck = true; sk.anim.windup = 0.5 + 0.5 * Math.sin(t * 2); lx = side * 0.62 * sk.anim.windup + side * 0.12 * (1 - sk.anim.windup); lz = lerp(0.8, -0.02, sk.anim.windup); }
   if (pose === 'follow') { sk.anim.follow = 0.5 + 0.5 * Math.sin(t * 2); const f = sk.anim.follow; lz = 1.0 + f * 0.45; ly = 0.02 + f * 0.5; lx = side * (0.2 - f * 0.3); }
   if (pose === 'slap') { const w = 0.5 + 0.5 * Math.sin(t * 2); sk.anim.windup = w; lx = side * (0.38 + w * 0.45); lz = 0.86 - w * 0.65; ly = 0.02 + w * w * 0.55; }
+  if (pose === 'turn') { speed = 7; sk.anim.twist = +(q.get('tw') || 0.25); }
   if (pose === 'celebrate') sk.celebrate = true;
   if (pose === 'down') sk.state = 'down';
   sk.vz = speed; sk.anim.stride += (1.2 + speed * 0.95) * dt;

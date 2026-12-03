@@ -1033,16 +1033,18 @@ def goalie_pads(S):
         knee, ank = S['shin_' + n][0], S['shin_' + n][1]
         x0 = (knee.x + ank.x) / 2
         g = Geo()
-        # main pad face: tall rounded slab in front of the shin
-        g.loft_y([(0.03, 0.12, 0.07, 0.12, x0), (0.1, 0.135, 0.085, 0.1, x0), (0.35, 0.14, 0.085, 0.085, x0),
-                  (0.6, 0.14, 0.085, 0.085, x0), (0.78, 0.135, 0.08, 0.07, x0), (0.86, 0.12, 0.06, 0.05, x0)], n=28, e=3.4)
-        # knee stack and outer roll
-        g.ellipsoid(V(x0, 0.6, 0.17), (0.1, 0.06, 0.04))
-        g.ellipsoid(V(x0, 0.5, 0.165), (0.11, 0.05, 0.035))
-        g.tube([(V(x0 + s * 0.13, 0.08, 0.12), 0.04, 0.04), (V(x0 + s * 0.135, 0.5, 0.11), 0.044, 0.044),
-                (V(x0 + s * 0.13, 0.84, 0.07), 0.04, 0.04)], side=V(0, 0, 1), n=14)
+        # main pad face: a squared-off slab in front of the shin, full width to flat
+        # top and bottom ends with only a small bevel on the edges
+        g.loft_y([(0.015, 0.128, 0.068, 0.12, x0), (0.03, 0.14, 0.08, 0.12, x0), (0.1, 0.145, 0.085, 0.1, x0),
+                  (0.35, 0.145, 0.085, 0.085, x0), (0.6, 0.145, 0.085, 0.085, x0), (0.82, 0.145, 0.08, 0.065, x0),
+                  (0.86, 0.14, 0.075, 0.06, x0), (0.875, 0.128, 0.064, 0.06, x0)], n=40, e=9.0)
+        # knee block: a flat-faced box on the front, and the outer edge roll
+        g.loft_y([(0.47, 0.095, 0.03, 0.17, x0), (0.48, 0.105, 0.04, 0.17, x0), (0.64, 0.105, 0.04, 0.175, x0),
+                  (0.65, 0.095, 0.03, 0.175, x0)], n=32, e=8.0)
+        g.tube([(V(x0 + s * 0.14, 0.04, 0.12), 0.032, 0.04), (V(x0 + s * 0.145, 0.5, 0.1), 0.034, 0.042),
+                (V(x0 + s * 0.14, 0.84, 0.07), 0.032, 0.04)], side=V(0, 0, 1), n=14)
         ob = obj('pad' + n, g)
-        remesh(ob, 0.014, smooth=4, lam=0.5, dec=0.3)
+        remesh(ob, 0.011, smooth=2, lam=0.5, dec=0.3)
         for y in (0.3, 0.33, 0.66, 0.7):
             cut(ob, V(0, y, 0), V(0, 1, 0))
 
@@ -1354,11 +1356,21 @@ def build(goalie=False):
             return bn.endswith(n)
         return bn == 'chest' and t < 0.3
     weigh(J, S, jersey_bones, allow=jersey_allow)
-    weigh(Br, S, ['hips', 'spine', 'thigh_L', 'thigh_R'])
-    weigh(So, S, ['thigh_L', 'thigh_R', 'shin_L', 'shin_R', 'foot_L', 'foot_R'])
+    def leg_allow(p, bn):
+        # each leg's cloth follows only its own leg bones; without this the inside of
+        # one leg blends toward the other leg's bones and balloons when the legs spread
+        # or cross. Only the crotch seam of the breezers may share both thighs.
+        if bn.endswith('_L'):
+            return p.x > (-0.03 if p.y > 0.85 else 0.0)
+        if bn.endswith('_R'):
+            return p.x < (0.03 if p.y > 0.85 else 0.0)
+        return True
+
+    weigh(Br, S, ['hips', 'spine', 'thigh_L', 'thigh_R'], allow=leg_allow)
+    weigh(So, S, ['thigh_L', 'thigh_R', 'shin_L', 'shin_R', 'foot_L', 'foot_R'], allow=leg_allow)
     weigh(Hd, S, ['chest', 'neck', 'head'])
     for d, bones in dec:
-        weigh(d, S, bones, allow=jersey_allow if 'clavicle_L' in bones else None)
+        weigh(d, S, bones, allow=jersey_allow if 'clavicle_L' in bones else leg_allow if 'thigh_L' in bones else None)
     rigid(Ey, 'head')
     rigid(Hr, 'head')
     for o, n in zip(boots, 'LR'):
