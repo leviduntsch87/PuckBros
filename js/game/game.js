@@ -1,4 +1,4 @@
-import { RINK, GOAL, DOTS, PUCK, G, TEAMS, FIRST_NAMES, LAST_NAMES, clamp, rand, angleTo, wrapAngle } from '../core/constants.js';
+import { RINK, GOAL, DOTS, PUCK, G, TEAMS, FIRST_NAMES, LAST_NAMES, clamp, rand, angleTo, wrapAngle, netDepth } from '../core/constants.js';
 import { Puck, boardContact } from './physics.js';
 import { Skater, Goalie, emptyInput } from './player.js';
 import { createSkaterModel, createGoalieModel, createPuckModel } from '../render/characters.js';
@@ -1150,6 +1150,8 @@ export class Game {
     for (const g of this.goalies) g.step(h);
 
     // puck
+    const ox = puck.x;
+    const oz = puck.z;
     if (!puck.holder) puck.heldBy = null;
     if (this.state === 'faceoff' || this.state === 'so_ready') {
       // held over the dot by the linesman
@@ -1190,6 +1192,7 @@ export class Game {
     } else if (!puck.goalieHolder) {
       puck.step(h, this);
     }
+    if (live && (puck.holder || puck.goalieHolder) && !puck.inNet) this.carriedIn(ox, oz);
 
     if (live) {
       this.possession();
@@ -1375,6 +1378,30 @@ export class Game {
     if (this.delayedPenalty && this.delayedPenalty.offender.team === best.team) {
       this.whistle('DELAYED PENALTY', this.defensiveDot(best.team, puck.z));
     }
+  }
+
+  // A held puck is moved with the stick (or glove), not by the physics, so the net's
+  // goal-line check never saw it: a skater could skate it into the net on the blade
+  // (or a goalie back over the line with it) and it sat in there without counting.
+  // Carried all the way over the line through the mouth, it's in.
+  carriedIn(ox, oz) {
+    const p = this.puck;
+    const s = Math.sign(p.x) || 1;
+    const u = s * p.x - RINK.GOAL_X;
+    const u0 = s * ox - RINK.GOAL_X;
+    if (u <= PUCK.R || u0 > PUCK.R) return; // has to go fully over the line this step
+    if (Math.abs(p.z) >= GOAL.HW || p.y >= GOAL.H || u > netDepth(p.z, p.y)) return;
+    // ...between the posts, not round the side of the net
+    const zc = oz + (p.z - oz) * ((PUCK.R - u0) / (u - u0 || 1e-6));
+    if (Math.abs(zc) >= GOAL.HW) return;
+    if (p.holder && p.holder.charge) p.holder.charge = 0;
+    p.holder = null;
+    p.heldBy = null;
+    p.goalieHolder = null;
+    p.inNet = s;
+    p.vx *= 0.5;
+    p.vz *= 0.5;
+    p.events.push({ type: 'goalline', side: s });
   }
 
   checkRules() {
