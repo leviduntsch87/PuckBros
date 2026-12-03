@@ -14,6 +14,17 @@ import { instantiate, loadPlayerModels, playerModelsReady } from './players.js';
 // Life size: the models are ~1.85 m players on a regulation rink with 4 ft nets.
 export const SKATER_SCALE = 1.12;
 export const GOALIE_SCALE = 1.05;
+// top hand target (model space, relative to the hips; x toward the off side)
+const TOP_X = 0.18;
+const TOP_Y = 0.04;
+const TOP_Z = 0.06;
+// bottom-hand reach: shoulders turn toward the stick (KT), and that clavicle rolls
+// forward (KY) and drops (KR)
+const KT = 0.45;
+const KY = 0.6;
+const KR = 0.35;
+const qChest = new THREE.Quaternion();
+const qb = new THREE.Quaternion();
 
 // Where the glove's fist closes, from the wrist (see GS and GRIP in build_players.py):
 // along the hand and toward the palm. The stick shaft runs through this point.
@@ -149,6 +160,14 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
     celebClock: 0,
     backT: 0,
     bank: 0,
+    // smoothed copies of the game's animation switches (they can flip in one frame)
+    w: 0,
+    fol: 0,
+    stop: 0,
+    ss: 1,
+    pk: 0,
+    th: 0,
+    slide: -1,
     nf: new THREE.Vector3(-side, 0, 1).normalize(),
     snapA: [],
     snapB: [],
@@ -278,13 +297,19 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       const an = sk.anim;
       const speed = Math.hypot(sk.vx, sk.vz);
       const amt = clamp(speed / 7, 0, 1);
-      const w = an.windup || 0;
-      const fol = an.follow || 0;
-      const stop = an.stop || 0;
+      // the game flips some of these from 0 to 1 in a single frame (a shot's release,
+      // the start of a hockey stop, picking up the puck): ease them so the body and
+      // arms move into the new pose instead of popping
+      const ease = (key, target, up, down) => (st[key] = damp(st[key], target, target > st[key] ? up : down, dt));
+      const w = ease('w', an.windup || 0, 30, 14);
+      const fol = ease('fol', an.follow || 0, 16, 30);
+      const stop = ease('stop', an.stop || 0, 12, 30);
+      const stopSide = ease('ss', an.stopSide || 1, 12, 12);
       const hasPuck = sk.hasPuck ? sk.hasPuck() : false;
+      const pk = ease('pk', hasPuck ? 1 : 0, 10, 10);
       st.backT = damp(st.backT, sk.backskating ? 1 : 0, 7, dt);
       const turn = clamp((an.twist || 0) / 0.25, -1, 1) * amt * (1 - st.backT);
-      st.bank = damp(st.bank, -turn * 0.2 + (stop > 0 ? -(an.stopSide || 1) * 0.12 * stop : 0), 8, dt);
+      st.bank = damp(st.bank, -turn * 0.2 + (stop > 0 ? -stopSide * 0.12 * stop : 0), 8, dt);
       root.rotation.set(0, sk.facing, st.bank, 'XYZ');
 
       st.celebT = damp(st.celebT, sk.celebrate ? 1 : 0, 5, dt);
@@ -303,7 +328,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       const hx = sway + side * 0.06 * w - side * 0.05 * fol;
       const hy = 1.0 - crouch + Math.cos(ph * 2) * 0.012 * amt;
       const hz = -0.03 * stop - 0.02 * back - 0.1 * fo;
-      const stopYaw = (an.stopSide || 1) * 0.95 * stop;
+      const stopYaw = stopSide * 0.95 * stop;
       const hipYaw = Math.sin(ph) * 0.13 * amt * (1 - back) + side * 0.28 * w - side * 0.22 * fol + stopYaw;
       yawPitch(qa, hipYaw, 0.12 + 0.1 * amt, Math.sin(ph) * 0.05 * amt);
       rig.rotate('hips', qa, v1.set(hx, hy, hz));
@@ -315,15 +340,23 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       lean += 0.1 * w + 0.16 * fol;
       lean = lerp(lean, 0.98, fo);
       const tw = -hipYaw * 0.75 + side * 0.62 * w - side * 0.45 * fol + turn * 0.3 + stopYaw * 0.15;
-      yawPitch(qa, hipYaw + (tw - hipYaw) * 0.45, lean * 0.6);
+      // the shoulders turn a little toward the stick side so the bottom hand can
+      // reach down the shaft (less so while winding up or following through)
+      const reachTw = -side * KT * (1 - 0.6 * Math.max(w, fol)) * (1 - fo * 0.5);
+      yawPitch(qa, hipYaw + (tw + reachTw - hipYaw) * 0.45, lean * 0.6);
       rig.rotate('spine', qa);
-      yawPitch(qa, tw, lean);
+      yawPitch(qa, tw + reachTw, lean);
       rig.rotate('chest', qa);
+      qChest.copy(qa);
       const look = clamp(an.look || 0, -0.9, 0.9);
       yawPitch(qa, tw * 0.6 + look * 0.4, lean * 0.4);
       rig.rotate('neck', qa);
       yawPitch(qa, look + tw * 0.2 - hipYaw * 0.1, -0.06 + 0.12 * fol + 0.25 * fo);
       rig.rotate('head', qa);
+      // bottom-hand shoulder rolls forward and drops toward the stick, as a player's
+      // does reaching down the shaft
+      yawPitch(qb, -side * KY, 0, -side * KR);
+      rig.rotate('clavicle_' + bot, qb.premultiply(qChest));
       rig.refreshAll();
 
       // ---- legs
@@ -336,7 +369,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
         }
         if (stop > 0) {
           // hockey stop: both skates turned across, feet wide, edges dug in
-          const ss = an.stopSide || 1;
+          const ss = stopSide;
           const sf = [s * 0.21, 0, s * ss * 0.1 - 0.02, ss * 1.25, -ss * 0.35];
           for (let i = 0; i < 5; i++) f[i] = lerp(f[i], sf[i], stop);
         }
@@ -353,20 +386,23 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       // ---- stick: rigid, blade where the physics says, shaft toward the top hand
       const blade = sk.blade;
       B.set(blade.lx / S, blade.ly / S, blade.lz / S);
-      if (!hasPuck && w > 0) {
+      if (pk < 1 && w > 0) {
         // slap shot: the physics only needs the blade near the ice, but the stick is
         // drawn coming back high over the shoulder
-        const k = w * w;
+        const k = w * w * (1 - pk);
         B.x += side * 0.2 * k;
         B.y += 0.95 * k;
         B.z -= 0.35 * k;
       }
       const chest = rig.pos('chest');
-      // top hand: in front of the opposite hip, pulled back on a windup, high on the follow-through
-      T.set(-side * 0.08, 0, 0.34).applyAxisAngle(Y, tw * 0.7).add(v1.set(0, rig.pos('hips').y - 0.02, rig.pos('hips').z));
-      T.x += side * 0.1 * w;
+      // top hand: beside the opposite hip, where the knob of a full-length stick lands
+      // with the blade a metre out (aiming it further forward only pushes the knob up
+      // into the shoulder and folds the arm), pulled back on a windup, high on the
+      // follow-through
+      T.set(-side * TOP_X, TOP_Y, TOP_Z).applyAxisAngle(Y, tw * 0.7).add(v1.set(0, rig.pos('hips').y - 0.02, rig.pos('hips').z));
+      T.x += side * 0.04 * w;
       T.z += -0.1 * w;
-      T.y += (hasPuck ? 0.05 * w : 0.28 * w * w);
+      T.y += lerp(0.28 * w * w, 0.05 * w, pk);
       T.x += -side * 0.06 * fol;
       T.y += 0.14 * fol;
       if (sk.pokeT > 0) T.z += 0.18 * Math.sin((sk.pokeT / 0.32) * Math.PI);
@@ -377,11 +413,8 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       // forehand: toward the middle and forward; square to the target while shooting
       df.set(-side * 0.75, 0, 0.66).lerp(v1.set(-side * 0.25, 0, 1), Math.max(w, fol)).normalize();
       // stickhandling: the blade trails the puck, cupping it forehand then backhand
-      let m = 1;
-      if (hasPuck) {
-        const calm = 1 - w;
-        m = clamp(-side * Math.cos(an.dangle || 0) * 2.2 * calm + w, -1, 1);
-      }
+      const calm = 1 - w;
+      const m = lerp(1, clamp(-side * Math.cos(an.dangle || 0) * 2.2 * calm + w, -1, 1), pk);
       const off = PUCK.R / S + 0.01;
       heel.copy(B);
       const reach = (rig.rest['upperarm_' + top].len + rig.rest['forearm_' + top].len) * 0.97;
@@ -395,28 +428,54 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
         e1.normalize();
         e2.crossVectors(u, e1);
         // blade dir b(theta) = rot(u, -h*LIE about nf(theta)); find theta with b.y ~ 0
+        // coarse search, then refine: a stepped answer makes the stick (and both
+        // hands on it) tick between angles from frame to frame
+        const rollScore = (th) => {
+          nf.copy(e1).multiplyScalar(Math.cos(th)).addScaledVector(e2, Math.sin(th));
+          bdir.copy(u).applyAxisAngle(nf, -h * LIE);
+          return Math.abs(bdir.y + 0.03) * 3 + Math.abs(th) * 0.15 + Math.abs(th - st.th) * 0.5;
+        };
         let bestT = 0;
         let best = 1e9;
         for (let k = -6; k <= 6; k++) {
-          const th = k * 0.15;
-          nf.copy(e1).multiplyScalar(Math.cos(th)).addScaledVector(e2, Math.sin(th));
-          bdir.copy(u).applyAxisAngle(nf, -h * LIE);
-          const score = Math.abs(bdir.y + 0.03) * 3 + Math.abs(th) * 0.35;
-          if (score < best) {
-            best = score;
-            bestT = th;
+          const sc = rollScore(k * 0.15);
+          if (sc < best) {
+            best = sc;
+            bestT = k * 0.15;
           }
         }
+        for (let stp = 0.075; stp > 0.002; stp *= 0.5) {
+          const a1 = rollScore(bestT - stp);
+          const a2 = rollScore(bestT + stp);
+          if (a1 < best && a1 <= a2) {
+            best = a1;
+            bestT -= stp;
+          } else if (a2 < best) {
+            best = a2;
+            bestT += stp;
+          }
+        }
+        st.th = bestT;
         nf.copy(e1).multiplyScalar(Math.cos(bestT)).addScaledVector(e2, Math.sin(bestT));
         bdir.copy(u).applyAxisAngle(nf, -h * LIE);
         heel.copy(B).addScaledVector(bdir, -BLADE_MID).addScaledVector(nf, -off * m);
         heel.y = B.y - 0.025 - bdir.y * BLADE_MID;
         knob.copy(heel).addScaledVector(u, STICK_LEN);
-        // keep the knob within the top hand's reach
-        grip.copy(knob).addScaledVector(u, -0.06);
-        tmp.subVectors(grip, shoulder);
-        if (tmp.length() > reach) T.copy(shoulder).addScaledVector(tmp.normalize(), reach * 0.97).addScaledVector(u, 0.06);
-        else if (it > 0) break;
+        // keep the knob within the top hand's reach: if it isn't, swing the shaft to the
+        // nearest knob position that is (on the circle where the sphere the knob can
+        // sweep round the heel meets the hand's reach), so the stick slides along the
+        // limit instead of jumping when it's hit
+        const R = reach * 0.97 + 0.06;
+        if (knob.distanceTo(shoulder) > R) {
+          tmp.subVectors(shoulder, heel);
+          const dd = tmp.length();
+          tmp.divideScalar(dd);
+          const a = clamp((dd * dd + STICK_LEN * STICK_LEN - R * R) / (2 * dd), -STICK_LEN, STICK_LEN);
+          grip.subVectors(knob, heel).addScaledVector(tmp, -u.dot(tmp) * STICK_LEN);
+          if (grip.lengthSq() < 1e-8) grip.set(0, 1, 0).addScaledVector(tmp, -tmp.y);
+          grip.normalize();
+          T.copy(heel).addScaledVector(tmp, a).addScaledVector(grip, Math.sqrt(STICK_LEN * STICK_LEN - a * a));
+        } else if (it > 0) break;
       }
       // smooth the face so the blade never snaps between frames
       st.nf.lerp(nf, 1 - Math.exp(-dt * 30)).normalize();
@@ -431,12 +490,19 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       {
         // slide up the shaft if the fist can't reach that far down it
         const sh = rig.pos('upperarm_' + bot);
-        // keep the elbow bent: never reach further than ~85% of the arm
-        const r = (rig.rest['upperarm_' + bot].len + rig.rest['forearm_' + bot].len) * 0.8 + GRIP_ALONG * 0.7;
+        const armB = rig.rest['upperarm_' + bot].len + rig.rest['forearm_' + bot].len;
         tmp.subVectors(knob, sh);
         const c = u.dot(tmp);
+        // keep the elbow bent: reach no further than ~80% of the arm if the shaft
+        // allows it, otherwise as little further as needed. The limit eases with
+        // the gap instead of switching, so the hand never jumps along the shaft.
+        const need = Math.sqrt(Math.max(0, tmp.lengthSq() - c * c)); // shaft's closest approach
+        const r = Math.max(armB * 0.8, Math.min(armB * 0.98, need + 0.06)) + GRIP_ALONG * 0.7;
         const disc = c * c - (tmp.lengthSq() - r * r);
-        slide = disc > 0 ? clamp(slide, Math.max(0.18, c - Math.sqrt(disc)), c + Math.sqrt(disc)) : Math.max(0.18, c);
+        const sq = Math.sqrt(Math.max(0, disc));
+        slide = Math.max(0.18, clamp(slide, c - sq, c + sq));
+        // the hand slides along the shaft, it doesn't teleport
+        slide = st.slide = st.slide < 0 ? slide : damp(st.slide, slide, 25, dt);
       }
       gripPt.copy(knob).addScaledVector(u, -slide);
       pole.set(sBot * 1.0, 0.05, -0.12); // bottom elbow out to the side, clear of the body

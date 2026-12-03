@@ -263,8 +263,14 @@ export class Skater {
     // body turns sideways to the direction of travel
     const a1 = wrapAngle(velAngle + Math.PI / 2);
     const a2 = wrapAngle(velAngle - Math.PI / 2);
-    const tgt = Math.abs(angleTo(this.facing, a1)) < Math.abs(angleTo(this.facing, a2)) ? a1 : a2;
-    this.anim.stopSide = tgt === a1 ? 1 : -1;
+    // pick the nearer side, but once a stop is under way keep turning the same way
+    // unless the other side is clearly closer (near a tie it would flip every frame)
+    const d1 = Math.abs(angleTo(this.facing, a1));
+    const d2 = Math.abs(angleTo(this.facing, a2));
+    const keep = this.anim.stop > 0.5 ? 0.6 : 0;
+    const side = this.anim.stopSide === 1 ? (d1 < d2 + keep ? 1 : -1) : d2 < d1 + keep ? -1 : 1;
+    const tgt = side === 1 ? a1 : a2;
+    this.anim.stopSide = side;
     this.facing = rotateToward(this.facing, tgt, 14 * dt);
     this.anim.stop = 1;
     if (speed > 2.5) this.game.events.push({ type: 'spray', x: this.x, z: this.z, vx: this.vx, vz: this.vz, power: speed });
