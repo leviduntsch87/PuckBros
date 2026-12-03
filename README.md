@@ -50,6 +50,19 @@ Open **`admin.html`** (e.g. http://localhost:8000/admin.html, or `/admin.html` o
 
 Accounts are stored per browser, so the portal shows the accounts on the device you open it on. Use Export and Import to gather them in one place. If you forget the admin PIN, remove the `puckbros.admin.v1` entry from the site's local storage in the browser's dev tools.
 
+### Live account sync (optional)
+
+Out of the box, accounts stay on each device. To collect every new account in one place automatically, connect the game to a Google Sheet:
+
+1. Open the Google Sheet that will hold the accounts. Its first row needs these headers: `email, name, created, updated, tokens, earned, owned, stick, games, wins, losses, time, goals, assists, shots, saves, hits, drillRuns, golds, drills`.
+2. Click **Extensions → Apps Script**, replace the code with `tools/account-sync/Code.gs`, and save.
+3. Click **Deploy → New deployment**, choose **Web app**, set *Execute as* to **Me** and *Who has access* to **Anyone**, then **Deploy** and allow access.
+4. Copy the web app URL (`https://script.google.com/macros/s/…/exec`) into `ACCOUNT_SYNC_URL` in `js/core/config.js` and publish the game.
+
+From then on, the game sends each account's player name, email and stats (never the password) to the sheet. It sends one when the account is made, again a few seconds after it changes, and every account on a device once when the game opens. The sign-up form tells players this. The sheet is one row per account, so any admin view that reads it stays up to date.
+
+Note: anyone who reads the game's code can find the web app URL and post rows to the sheet. Deleting an account in `admin.html` doesn't remove its row; delete the row in the sheet as well.
+
 ## Online party (play with friends)
 1. Click **Online Party** in the main menu, type your name, and click **HOST PARTY**. The game mode, teams, period length, difficulty and rules come from the main menu, and you can still change the mode in the lobby.
 2. Click **Copy invite link** and send it to your friends, or just tell them the 5-letter party code. They open the link (or click **Online Party** and type the code) and press **JOIN**.

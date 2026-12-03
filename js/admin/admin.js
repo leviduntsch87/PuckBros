@@ -8,6 +8,7 @@
 import { TEAMS, FIRST_NAMES, LAST_NAMES } from '../core/constants.js';
 import { STICKS, stickById } from '../core/gear.js';
 import { DRILLS } from '../game/drills.js';
+import { syncAccount } from '../core/sync.js';
 import { hashPassword, makeSalt, ACCOUNTS_KEY, CURRENT_KEY, GUEST_ID, START_TOKENS } from '../core/profile.js';
 
 const ADMIN_KEY = 'puckbros.admin.v1';
@@ -439,6 +440,7 @@ function mutate(id, f, msg) {
   if (!db[id]) return toast('That account no longer exists.');
   f(fix(db[id]), db);
   saveDb(db);
+  if (db[id]) syncAccount(id, db[id], 500);
   if (msg) toast(msg);
   render();
   if (db[id]) openAccount(id);
@@ -548,6 +550,7 @@ function newAccountForm() {
     const salt = makeSalt();
     db[id] = { email: id, name: name.value.trim().slice(0, 16), created: Date.now(), tokens: START_TOKENS, owned: ['classic'], stick: 'classic', stats: blankStats(), drills: {}, salt, hash: await hashPassword(pw.value, salt) };
     saveDb(db);
+    syncAccount(id, db[id], 500);
     toast('Account created');
     render();
     openAccount(id);

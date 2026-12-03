@@ -6,6 +6,7 @@
 // Without signing in you play as a Guest, whose progress is also kept here.
 
 import { STICKS, stickById } from './gear.js';
+import { syncAccount, syncEnabled } from './sync.js';
 
 const KEY = 'puckbros.accounts.v1';
 const CUR = 'puckbros.current.v1';
@@ -36,7 +37,13 @@ function persist() {
   try {
     localStorage.setItem(KEY, JSON.stringify(db));
   } catch {}
+  // copy the signed-in account to the owner's sheet (if set up in config.js)
+  const id = currentId();
+  if (id !== GUEST) syncAccount(id, db[id]);
 }
+// on start, send every account on this device once, so accounts made before
+// syncing was switched on show up too
+if (syncEnabled()) setTimeout(() => Object.entries(db).forEach(([id, a]) => syncAccount(id, fix(a), 1500)), 3000);
 function fresh(email, name) {
   return { email, name, created: Date.now(), tokens: START_TOKENS, owned: ['classic'], stick: 'classic', stats: blankStats(), drills: {} };
 }
@@ -132,8 +139,8 @@ export async function signUp(email, name, pw) {
     db[GUEST] = fresh(null, 'Guest');
   }
   db[id] = acc;
-  persist();
   setCurrent(id);
+  persist();
   return acc;
 }
 

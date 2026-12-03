@@ -6,6 +6,7 @@ import { Input } from './core/input.js';
 import { Audio } from './core/audio.js';
 import { Party, Directory, detectLan, lanInfo, warmUp } from './net/net.js';
 import * as profile from './core/profile.js';
+import { syncEnabled } from './core/sync.js';
 import { STICKS, stickById } from './core/gear.js';
 import { DRILLS, drillById } from './game/drills.js';
 import { loadCharacters } from './render/characters.js';
@@ -671,6 +672,7 @@ document.querySelectorAll('#acctTabs button').forEach((b) => {
 function renderAccount() {
   const guest = profile.isGuest();
   $('acctForms').classList.toggle('hidden', !guest);
+  $('aSyncNote').classList.toggle('hidden', !syncEnabled());
   $('acctView').classList.toggle('hidden', guest);
   $('aStatus').textContent = '';
   if (guest) {
