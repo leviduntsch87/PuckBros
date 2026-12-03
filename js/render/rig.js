@@ -151,6 +151,29 @@ export class Rig {
     return e;
   }
 
+  // Take a share k (0..1) of the twist about its own axis off `upper` (relative to its
+  // rest pose), leaving where it points, and with it the joint below, unchanged; `lower`
+  // keeps its model-space orientation, so the twist moves down to that joint. Skinned
+  // cloth wrings where weights blend, and the shoulder (chest, clavicle and arm all
+  // blending over the pads) wrings far worse than the elbow.
+  untwist(upper, lower, k) {
+    const r = this.rest[upper];
+    const m = this.ms[upper];
+    const lq = _ut.lq.copy(this.ms[lower].q);
+    const R = _ut.R.copy(m.q).multiply(_q2.copy(r.msq).invert());
+    // swing-twist about the rest direction: R = swing * twist
+    const d = r.dir;
+    const dot = R.x * d.x + R.y * d.y + R.z * d.z;
+    const tw = _ut.tw.set(d.x * dot, d.y * dot, d.z * dot, R.w);
+    if (tw.lengthSq() < 1e-10) return;
+    tw.normalize();
+    const swing = _ut.sw.copy(R).multiply(_q.copy(tw).invert());
+    tw.slerp(_ut.id, k);
+    _ut.R.copy(swing).multiply(tw).multiply(r.msq);
+    this.setMS(upper, _ut.R);
+    this.setMS(lower, lq);
+  }
+
   // Snapshot / blend of local transforms (for mixing clips with procedural poses).
   snapshot(out = []) {
     this.order.forEach((b, i) => {
@@ -171,6 +194,7 @@ export class Rig {
     this.refreshAll();
   }
 }
+const _ut = { lq: new THREE.Quaternion(), R: new THREE.Quaternion(), tw: new THREE.Quaternion(), sw: new THREE.Quaternion(), id: new THREE.Quaternion() };
 const _tb = { d: new THREE.Vector3(), pl: new THREE.Vector3(), j: new THREE.Vector3(), e: new THREE.Vector3(), u: new THREE.Vector3() };
 
 export function yawQuat(out, a) {

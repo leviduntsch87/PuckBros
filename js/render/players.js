@@ -264,7 +264,12 @@ const DETAIL_COLOR = /* glsl */ `
   // broad folds and wear: two octaves of noise on a ~12 cm scale
   float dFold = (dNoise(vBindPos * 8.0) * 0.65 + dNoise(vBindPos * 21.0 + 3.7) * 0.35 - 0.5) * dPar.w;
   diffuseColor.rgb *= (1.0 - dPar.z * (1.0 - dh) * dUse) * (1.0 + dFold * 0.22);
-  float dHeight = dh * dPar.y * dUse + dFold * 0.004;
+  // the weave is finer than a pixel at playing distance: there its bump only aliases into
+  // a crawling shimmer as the cloth moves, so fade it out by the pixel's footprint
+  // (bind-pose metres per pixel) against the pattern's ~1/16-tile period
+  float dFoot = length(fwidth(vBindPos));
+  float dAA = 1.0 - smoothstep(0.15, 0.6, dFoot / (dPar.x / 16.0));
+  float dHeight = (dh - 0.5) * dPar.y * dUse * dAA + dFold * 0.004;
 `;
 const DETAIL_NORMAL = /* glsl */ `
   normal = detailPerturb(-vViewPosition, normal, vec2(dFdx(dHeight), dFdy(dHeight)), faceDirection);
@@ -285,6 +290,99 @@ function withDetail(mat, key) {
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + DETAIL_NORMAL);
   };
   mat.customProgramCacheKey = () => 'kit-detail-' + key;
+  return mat;
+}
+
+// ------------------------------------------------------------------ armpit tuck
+//
+// The jersey is one surface: sleeves skinned to the arm, the torso to the spine.
+// When an arm comes in against the body (stick held at the hip, arm across the chest)
+// the sleeve passes through the torso, and where the two surfaces nearly touch they
+// fight for the same pixels and the cloth seems to shimmer and fold through itself.
+// After skinning, the vertex shader tucks any cloth the arm has moved toward (closer
+// than in the bind pose) inside the sleeve, so the sleeve always lies cleanly on top.
+
+function armRig(kind) {
+  let mesh = null;
+  assets[kind].scene.traverse((o) => {
+    if (o.isSkinnedMesh && !mesh) mesh = o;
+  });
+  const bones = mesh.skeleton.bones;
+  const idx = (n) => bones.findIndex((b) => b.name === n);
+  const m = new THREE.Matrix4();
+  const pos = (n) => new THREE.Vector3().setFromMatrixPosition(m.copy(mesh.skeleton.boneInverses[idx(n)]).invert());
+  const v = (p) => `vec3(${p.x.toFixed(4)}, ${p.y.toFixed(4)}, ${p.z.toFixed(4)})`;
+  const side = (n) => ({ u: idx('upperarm_' + n), f: idx('forearm_' + n), h: idx('hand_' + n), s: v(pos('upperarm_' + n)), e: v(pos('forearm_' + n)), w: v(pos('hand_' + n)) });
+  return { L: side('L'), R: side('R'), sleeve: kind === 'goalie' ? 1.12 : 1.0 };
+}
+
+function tuckPars(r) {
+  const arm = (n) => `
+  {
+    // cloth riding rigidly on this arm keeps its bind distance and isn't touched; the
+    // glove (on the hand bone) is left alone
+    float wH = boneWeight(${r[n].h}.0);
+    P = mix(tuckArm(P, PB, ${r[n].u}.0, ${r[n].f}.0, ${r[n].s}, ${r[n].e}, ${r[n].w}), P, smoothstep(0.0, 0.3, wH));
+  }`;
+  return /* glsl */ `
+float boneWeight(float i) {
+  return dot(step(abs(skinIndex - vec4(i)), vec4(0.5)), skinWeight);
+}
+vec3 segPt(vec3 p, vec3 a, vec3 b, out float t) {
+  vec3 ab = b - a;
+  t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
+  return a + ab * t;
+}
+vec3 bonePt(const in float i, vec3 pB) {
+  return (bindMatrixInverse * getBoneMatrix(i) * bindMatrix * vec4(pB, 1.0)).xyz;
+}
+// Tuck P toward one bone segment (current a-b, bind aB-bB, sleeve radius r0..r1):
+// returns the displacement, scaled by how much closer than in the bind pose it is.
+vec3 tuckSeg(vec3 P, vec3 PB, vec3 a, vec3 b, vec3 aB, vec3 bB, float r0, float r1) {
+  float t, tB;
+  vec3 q = segPt(P, a, b, t);
+  float r = mix(r0, r1, t);
+  float d = length(P - q);
+  float D1 = r + 0.04;
+  if (d >= D1 || d < 1e-4) return vec3(0.0);
+  float gB = length(PB - segPt(PB, aB, bB, tB)) - mix(r0, r1, tB);
+  float k = smoothstep(0.0, 0.03, gB - (d - r));
+  // pull it in: the sleeve surface (d = r) maps 1.5 cm inside the sleeve
+  float dn = max(D1 - (D1 - d) * 1.375, d * 0.4);
+  return (P - q) * ((mix(d, dn, k) - d) / d);
+}
+// P: skinned vertex, PB: bind-pose vertex; one arm's shoulder/elbow/wrist at bind.
+// Each segment is judged on its own, so the inside of the elbow tucks under the
+// forearm sleeve as well as the torso under the upper arm.
+vec3 tuckArm(vec3 P, vec3 PB, const in float iU, const in float iF, vec3 sB, vec3 eB, vec3 wB) {
+  const float K = ${r.sleeve.toFixed(3)};
+  vec3 s = bonePt(iU, sB);
+  vec3 e = bonePt(iF, eB);
+  vec3 w = bonePt(iF, wB);
+  // sleeve radius, fuller round the elbow pad
+  vec3 m1 = tuckSeg(P, PB, s, e, sB, eB, 0.095 * K, 0.088 * K);
+  vec3 m2 = tuckSeg(P, PB, e, w, eB, wB, 0.088 * K, 0.064 * K);
+  return P + (dot(m1, m1) > dot(m2, m2) ? m1 : m2);
+}
+vec3 armTuck(vec3 P, vec3 PB) {${arm('L')}${arm('R')}
+  return P;
+}
+`;
+}
+
+// Add the armpit tuck to a skinned material (after any other shader edits).
+function withTuck(mat, kind) {
+  const r = armRig(kind);
+  const prev = mat.onBeforeCompile;
+  const prevKey = mat.customProgramCacheKey;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prev) prev.call(mat, shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', '#ifdef USE_SKINNING\n' + tuckPars(r) + '#endif\nvoid main() {')
+      .replace('#include <skinning_vertex>', '#include <skinning_vertex>\n#ifdef USE_SKINNING\n  transformed = armTuck(transformed, (bindMatrix * vec4(position, 1.0)).xyz);\n#endif');
+  };
+  const base = prevKey ? prevKey.call(mat) : '';
+  mat.customProgramCacheKey = () => base + '|tuck-' + kind;
   return mat;
 }
 
@@ -380,7 +478,7 @@ export function instantiate(kind, team, opts = {}) {
   skinPal[SLOT.GREY] = lips;
 
   const mats = {
-    Cloth: cachedMat('cloth', () => withDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 }), 'cloth')),
+    Cloth: cachedMat('cloth' + kind, () => withTuck(withDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0 }), 'cloth'), kind)),
     Gloss: cachedMat('gloss', () => withDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.05 }), 'gloss')),
     Skin: cachedMat('skin', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62 })),
     Eye: cachedMat('eye', () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.18 })),
@@ -388,12 +486,12 @@ export function instantiate(kind, team, opts = {}) {
     Steel: cachedMat('steel', () => new THREE.MeshStandardMaterial({ color: 0xc9d0d8, roughness: 0.25, metalness: 0.55 })),
     Visor: cachedMat('visor', () => new THREE.MeshStandardMaterial({ color: 0xeef6ff, roughness: 0.05, metalness: 0.0, transparent: true, opacity: 0.12, depthWrite: false })),
     Stick: cachedMat('stick', () => withDetail(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4 }), 'stick')),
-    Crest: cachedMat('crest' + teamKey, () => new THREE.MeshStandardMaterial({ map: crestTexture(team), transparent: true, alphaTest: 0.3, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 })),
-    Number: cachedMat(`num${opts.number}|${teamKey}`, () => {
+    Crest: cachedMat('crest' + kind + teamKey, () => withTuck(new THREE.MeshStandardMaterial({ map: crestTexture(team), transparent: true, alphaTest: 0.3, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 }), kind)),
+    Number: cachedMat(`num${kind}${opts.number}|${teamKey}`, () => {
       const dark = luminance(team.primary) > 0.5;
       const fill = dark ? team.secondary : team.trim;
       const outline = dark ? team.trim : team.secondary;
-      return new THREE.MeshStandardMaterial({ map: numberTexture(opts.number ?? 1, fill, outline === fill ? team.primary : outline), transparent: true, alphaTest: 0.3, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 });
+      return withTuck(new THREE.MeshStandardMaterial({ map: numberTexture(opts.number ?? 1, fill, outline === fill ? team.primary : outline), transparent: true, alphaTest: 0.3, roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2 }), kind);
     }),
   };
 
@@ -408,6 +506,8 @@ export function instantiate(kind, team, opts = {}) {
     if (name === 'Cloth' || name === 'Gloss' || name === 'Eye') o.geometry = paintedGeometry(o.geometry, kitPal, teamKey + '|' + iris);
     if (name === 'Skin') o.geometry = paintedGeometry(o.geometry, skinPal, skin.getHexString() + teamKey);
     if (mats[name]) o.material = mats[name];
+    // shadows from the same tucked cloth the camera sees
+    if (name === 'Cloth') o.customDepthMaterial = cachedMat('clothDepth' + kind, () => withTuck(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }), kind));
     o.castShadow = name !== 'Visor' && name !== 'Eye' && name !== 'Number' && name !== 'Crest';
     o.receiveShadow = name === 'Cloth' || name === 'Skin';
     o.frustumCulled = false; // skinned bounds are the bind pose; the rig moves far from it

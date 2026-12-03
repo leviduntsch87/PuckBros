@@ -21,8 +21,10 @@ const TOP_Z = 0.06;
 // bottom-hand reach: shoulders turn toward the stick (KT), and that clavicle rolls
 // forward (KY) and drops (KR)
 const KT = 0.45;
-const KY = 0.6;
-const KR = 0.35;
+const KY = 0.3;
+const KR = 0.15;
+// share of the upper arm's roll moved down to the elbow (see Rig.untwist)
+const UNTWIST = 0.6;
 const qChest = new THREE.Quaternion();
 const qb = new THREE.Quaternion();
 
@@ -271,6 +273,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
     gcv.copy(rig.rest[hn].gripLocal).applyQuaternion(rig.ms[hn].q);
     wrist.copy(D).sub(gcv);
     rig.twoBone('upperarm_' + n, 'forearm_' + n, wrist, poleHint, restPoleArm);
+    rig.untwist('upperarm_' + n, 'forearm_' + n, UNTWIST);
     rig.aim(hn, fdir, shaftDown, rig.rest[hn].grip); // again, now the forearm has moved
   }
 
@@ -287,6 +290,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
   const model = {
     root,
     setStick: inst.setStick,
+    rig,
     update(sk, dt, time) {
       root.visible = sk.visible;
       if (!sk.visible) return;
