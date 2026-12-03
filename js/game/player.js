@@ -29,7 +29,7 @@ export class Skater {
     this.controlled = false;
     this.stamina = 1;
     this.bodyRadius = 0.26;
-    this.blade = { lx: this.side * 0.38, ly: 0.02, lz: 0.85 };
+    this.blade = { lx: this.side * 0.38, ly: 0.02, lz: 1.0 };
     this.anim = { stride: Math.random() * 6, windup: 0, accel: 0, stop: 0, stopSide: 1, twist: 0, look: 0, follow: 0 };
     this.celebrate = false;
     this.backskating = false;
@@ -257,8 +257,9 @@ export class Skater {
 
   updateBlade(dt) {
     const hasPuck = this.hasPuck();
+    // blade ~1 m out in front: where a life-size player's stick reaches the ice
     let lx = this.side * 0.38;
-    let lz = 0.86;
+    let lz = 1.0;
     let ly = 0.02;
     let rate = 16;
     this.anim.handle = (this.anim.handle || 0) * Math.exp(-dt * 6);
@@ -272,7 +273,7 @@ export class Skater {
       const sn = Math.sin(this.anim.dangle);
       const amp = 0.24 * (1 - Math.min(1, sp / 14) * 0.35) * calm;
       lx = this.side * 0.12 + sn * amp;
-      lz = 0.8 + Math.cos(this.anim.dangle * 2) * 0.05 * calm;
+      lz = 0.94 + Math.cos(this.anim.dangle * 2) * 0.05 * calm;
       this.anim.handle = sn * calm;
       rate = 22;
       // loading a shot: drag the puck back beside the back skate, blade on the ice
@@ -287,7 +288,7 @@ export class Skater {
       // release: whip the blade forward through the puck
       const k = 1 - this.sweep.t / this.sweep.dur;
       lx = lerp(this.side * 0.62, this.side * 0.2, k);
-      lz = lerp(-0.02, 1.0, k);
+      lz = lerp(-0.02, 1.12, k);
       rate = 60;
     }
     if (this.pokeT > 0) {

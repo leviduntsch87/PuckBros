@@ -296,7 +296,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       const back = st.backT;
 
       // ---- hips: crouch with speed and when loading a shot, sway over the glide leg
-      const crouch = 0.1 + 0.09 * amt + 0.07 * w + 0.12 * stop + 0.05 * back;
+      const crouch = 0.15 + 0.05 * amt + 0.07 * w + 0.12 * stop + 0.05 * back;
       const sway = -Math.sin(ph) * 0.045 * amt * (1 - back * 0.6);
       const hx = sway + side * 0.06 * w - side * 0.05 * fol;
       const hy = 1.0 - crouch + Math.cos(ph * 2) * 0.012 * amt;
@@ -307,7 +307,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       rig.rotate('hips', qa, v1.set(hx, hy, hz));
 
       // ---- upper body: lean with speed, counter-rotate the shoulders, wind up shots
-      let lean = 0.32 + 0.34 * amt + 0.12 * (an.accel || 0);
+      let lean = 0.44 + 0.24 * amt + 0.12 * (an.accel || 0);
       lean = lerp(lean, 0.2 + 0.1 * amt, back);
       lean = lerp(lean, -0.02, stop);
       lean += 0.1 * w + 0.16 * fol;
@@ -356,7 +356,7 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       }
       const chest = rig.pos('chest');
       // top hand: in front of the opposite hip, pulled back on a windup, high on the follow-through
-      T.set(-side * 0.1, 0, 0.4).applyAxisAngle(Y, tw * 0.7).add(v1.set(0, rig.pos('hips').y + 0.1, rig.pos('hips').z));
+      T.set(-side * 0.08, 0, 0.34).applyAxisAngle(Y, tw * 0.7).add(v1.set(0, rig.pos('hips').y - 0.02, rig.pos('hips').z));
       T.x += side * 0.1 * w;
       T.z += -0.1 * w;
       T.y += (hasPuck ? 0.05 * w : 0.28 * w * w);
@@ -420,14 +420,15 @@ export function createSkaterModel(team, number, leftShot, stickStyle = null) {
       {
         // slide up the shaft if the fist can't reach that far down it
         const sh = rig.pos('upperarm_' + bot);
-        const r = (rig.rest['upperarm_' + bot].len + rig.rest['forearm_' + bot].len) * 0.98 + GRIP_ALONG * 0.7;
+        // keep the elbow bent: never reach further than ~85% of the arm
+        const r = (rig.rest['upperarm_' + bot].len + rig.rest['forearm_' + bot].len) * 0.8 + GRIP_ALONG * 0.7;
         tmp.subVectors(knob, sh);
         const c = u.dot(tmp);
         const disc = c * c - (tmp.lengthSq() - r * r);
         slide = disc > 0 ? clamp(slide, Math.max(0.18, c - Math.sqrt(disc)), c + Math.sqrt(disc)) : Math.max(0.18, c);
       }
       gripPt.copy(knob).addScaledVector(u, -slide);
-      pole.set(sBot * 0.8, -0.6, -0.35);
+      pole.set(sBot * 1.0, 0.05, -0.12); // bottom elbow out to the side, clear of the body
       gripOn(bot, gripPt, shaftDown, pole, grip);
 
       // ---- authored clips: celebration and falling down

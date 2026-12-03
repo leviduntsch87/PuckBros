@@ -59,14 +59,14 @@ function frame(now) {
   const pose = document.getElementById('pose').value;
   const side = document.getElementById('lefty').checked ? 1 : -1; sk.side = side;
   Object.assign(sk.anim, { windup: 0, follow: 0, stop: 0, twist: 0 }); sk.backskating = false; sk.celebrate = false; sk.state = 'play'; sk.puck = false;
-  let speed = 0, lx = side * 0.38, lz = 0.86, ly = 0.02;
+  let speed = 0, lx = side * 0.38, lz = 1.0, ly = 0.02;
   if (pose === 'skate' || pose === 'stickhandle') speed = 7.5;
   if (pose === 'back') { speed = 4; sk.backskating = true; }
   if (pose === 'stop') { speed = 3; sk.anim.stop = 1; }
-  if (pose === 'stickhandle') { sk.puck = true; sk.anim.dangle += dt * 7; const sn = Math.sin(sk.anim.dangle); lx = side * 0.12 + sn * 0.2; lz = 0.8 + Math.cos(sk.anim.dangle * 2) * 0.05; }
-  if (pose === 'windup') { sk.puck = true; sk.anim.windup = 0.5 + 0.5 * Math.sin(t * 2); lx = side * 0.62 * sk.anim.windup + side * 0.12 * (1 - sk.anim.windup); lz = lerp(0.8, -0.02, sk.anim.windup); }
-  if (pose === 'follow') { sk.anim.follow = 0.5 + 0.5 * Math.sin(t * 2); const f = sk.anim.follow; lz = 1.0 + f * 0.45; ly = 0.02 + f * 0.5; lx = side * (0.2 - f * 0.3); }
-  if (pose === 'slap') { const w = 0.5 + 0.5 * Math.sin(t * 2); sk.anim.windup = w; lx = side * (0.38 + w * 0.45); lz = 0.86 - w * 0.65; ly = 0.02 + w * w * 0.55; }
+  if (pose === 'stickhandle') { sk.puck = true; sk.anim.dangle += dt * 7; const sn = Math.sin(sk.anim.dangle); lx = side * 0.12 + sn * 0.2; lz = 0.94 + Math.cos(sk.anim.dangle * 2) * 0.05; }
+  if (pose === 'windup') { sk.puck = true; sk.anim.windup = 0.5 + 0.5 * Math.sin(t * 2); lx = side * 0.62 * sk.anim.windup + side * 0.12 * (1 - sk.anim.windup); lz = lerp(0.94, -0.02, sk.anim.windup); }
+  if (pose === 'follow') { sk.anim.follow = 0.5 + 0.5 * Math.sin(t * 2); const f = sk.anim.follow; lz = 1.12 + f * 0.45; ly = 0.02 + f * 0.5; lx = side * (0.2 - f * 0.3); }
+  if (pose === 'slap') { const w = 0.5 + 0.5 * Math.sin(t * 2); sk.anim.windup = w; lx = side * (0.38 + w * 0.45); lz = 1.0 - w * 0.65; ly = 0.02 + w * w * 0.55; }
   if (pose === 'turn') { speed = 7; sk.anim.twist = +(q.get('tw') || 0.25); }
   if (pose === 'celebrate') sk.celebrate = true;
   if (pose === 'down') sk.state = 'down';
