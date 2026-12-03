@@ -338,6 +338,13 @@ def skeleton(goalie=False):
         S['thigh_' + n] = (hip, knee, 'hips')
         S['shin_' + n] = (knee, ank, 'thigh_' + n)
         S['foot_' + n] = (ank, V(s * 0.12, 0.07, 0.16), 'shin_' + n)
+        if goalie:
+            # two bones down the lower pad so it can bend into a curve on the ice;
+            # the skate hangs off the end of the chain and follows the pad's toe
+            d = ank - knee
+            S['pad1_' + n] = (knee + d * 0.38, knee + d * 0.72, 'shin_' + n)
+            S['pad2_' + n] = (knee + d * 0.72, knee + d * 1.15, 'pad1_' + n)
+            S['foot_' + n] = (ank, V(s * 0.12, 0.07, 0.16), 'pad2_' + n)
     return S
 
 
@@ -351,14 +358,17 @@ def build_armature(name, S, stick_rest):
     ao = link(bpy.data.objects.new(name, ad))
     bpy.context.view_layer.objects.active = ao
     bpy.ops.object.mode_set(mode='EDIT')
-    for bn in ORDER:
+    names = ORDER + [bn for bn in S if bn not in ORDER]
+    for bn in names:
         h, t, par = S[bn]
         eb = ad.edit_bones.new(bn)
         eb.head = B(h)
         eb.tail = B(t)
         eb.align_roll(B(V(0, 0, 1)) if abs((t - h).normalized().z) < 0.9 else B(V(0, 1, 0)))
+    for bn in names:
+        par = S[bn][2]
         if par:
-            eb.parent = ad.edit_bones[par]
+            ad.edit_bones[bn].parent = ad.edit_bones[par]
     # the stick bone: head at the knob, pointing down the shaft
     knob, heel = stick_rest
     eb = ad.edit_bones.new('stick')
@@ -425,6 +435,27 @@ def weigh(ob, S, bones, fallback=None, override=None, allow=None):
 def rigid(ob, bone):
     g = ob.vertex_groups.new(name=bone)
     g.add([v.index for v in ob.data.vertices], 1.0, 'REPLACE')
+
+
+def split_pad(ob, n):
+    """Hand the lower pad's shin weight down the pad1 -> pad2 chain, blended so the
+    pad bends smoothly rather than kinking at the bone joints."""
+    sh = ob.vertex_groups['shin_' + n]
+    g1 = ob.vertex_groups.new(name='pad1_' + n)
+    g2 = ob.vertex_groups.new(name='pad2_' + n)
+    for v in ob.data.vertices:
+        w = 0.0
+        for gr in v.groups:
+            if gr.group == sh.index:
+                w = gr.weight
+        if w <= 0.0:
+            continue
+        y = Gm(v.co).y
+        a = 1 - ss(0.36, 0.48, y)
+        c = 1 - ss(0.2, 0.33, y)
+        sh.add([v.index], w * (1 - a), 'REPLACE')
+        g1.add([v.index], w * (a - c), 'REPLACE')
+        g2.add([v.index], w * c, 'REPLACE')
 
 
 def bind(ob, arm):
@@ -601,7 +632,7 @@ def jersey(S, goalie=False):
 
 def breezers(S, goalie=False):
     g = Geo()
-    W = 1.12 if goalie else 0.93
+    W = 1.04 if goalie else 0.86
     g.loft_y([(0.9, 0.17 * W, 0.13 * W, 0.0), (0.93, 0.215 * W, 0.16 * W, 0.0), (0.98, 0.222 * W, 0.163 * W, 0.004),
               (1.04, 0.2 * W, 0.148 * W, 0.0), (1.12, 0.185 * W, 0.138 * W, 0.0)], n=32, e=2.6)
     for s in (1, -1):
@@ -1349,6 +1380,7 @@ def build(goalie=False):
         Pads = goalie_pads(S)
         for o, n in zip(Pads, 'LR'):
             weigh(o, S, ['thigh_' + n, 'shin_' + n], override=lambda p: None)
+            split_pad(o, n)
         Tr, Bl = blocker_trapper(S)
         weigh(Tr, S, ['forearm_L', 'hand_L'])
         weigh(Bl, S, ['forearm_R', 'hand_R'])
@@ -1462,7 +1494,15 @@ def build(goalie=False):
                 # the skate turns with the shin, toes out a touch
                 h_, t_, _ = S['shin_' + n]
                 Rs = basis(en - j, pole) @ basis(t_ - h_, V(0, 0, 1)).transposed()
-                P.orient('foot_' + n, Rs @ yaw_roll(s * lerp(0.12, 0.3, fl)))
+                # on the ice the lower pad sweeps back a little at each pad bone, so the
+                # pads lie in a gentle curve instead of a straight line
+                # (and the toes curl up a touch, as real pads do)
+                bend, curl = 0.2 * fl, 0.07 * fl
+                C1 = Matrix.Rotation(s * bend, 3, 'Y') @ Matrix.Rotation(s * curl, 3, 'Z')
+                C2 = Matrix.Rotation(s * bend * 2, 3, 'Y') @ Matrix.Rotation(s * curl * 2, 3, 'Z')
+                P.orient('pad1_' + n, C1 @ Rs)
+                P.orient('pad2_' + n, C2 @ Rs)
+                P.orient('foot_' + n, C2 @ Rs @ yaw_roll(s * lerp(0.12, 0.3, fl)))
             arm_to(P, S, 'L', V(0.42, lerp(0.85, 0.62, e), 0.42), V(1, -0.5, -0.3))
             arm_to(P, S, 'R', V(-0.4, lerp(0.75, 0.52, e), 0.42), V(-1, -0.5, -0.3))
             stick_in_hand('R', V(0.2, -1, 0.35), 0.3)

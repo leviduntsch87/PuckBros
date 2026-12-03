@@ -77,7 +77,7 @@ function frame(now) {
   puck.visible = sk.puck;
   const ang = document.getElementById('spin').checked ? t * 0.4 : +(q.get('ang') || 0.6);
   const dist = +(q.get('dist') || 4.2), ty = +(q.get('ty') || 1.0);
-  camera.position.set(Math.sin(ang) * dist + 1.1 * +(q.get('cx') || 0), ty + 0.3, Math.cos(ang) * dist);
+  camera.position.set(Math.sin(ang) * dist + 1.1 * +(q.get('cx') || 0), q.get('cy') ? +q.get('cy') : ty + 0.3, Math.cos(ang) * dist);
   camera.lookAt(+(q.get('cx') || 0), ty, 0);
   renderer.render(scene, camera);
   if (!fixedT || t < +fixedT) requestAnimationFrame(frame); else window.__done = true;
