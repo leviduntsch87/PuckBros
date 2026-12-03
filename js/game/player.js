@@ -701,25 +701,58 @@ export class Goalie {
       tx = netX + ((tx - netX) / dn) * 4.5;
       tz = (tz / dn) * 4.5;
     }
-    const slow = this.butterfly > 0.5 ? (limbTarget ? 1.3 : 0.55) : 1;
-    let dvx = clamp((tx - this.x) * 7, -maxSpd * slow, maxSpd * slow) - this.vx;
-    let dvz = clamp((tz - this.z) * 7, -maxSpd * slow * 1.2, maxSpd * slow * 1.2) - this.vz;
-    const acc = 22 * dt;
-    const dl = Math.hypot(dvx, dvz);
-    if (dl > acc) {
-      dvx *= acc / dl;
-      dvz *= acc / dl;
+    const human = this.controlled && !game.autoGoalie;
+    if (this.butterfly > 0.5 || (wantButterfly && !this.hasPuck())) {
+      // Butterfly slide (from the moment the goalie starts to drop): down on the pads the goalie keeps his momentum and glides,
+      // with light friction from the ice. Pushing (input, or the AI's target) drives
+      // a slide along the ice instead of the quick steps used when standing.
+      const pushing = human ? Math.hypot(this.input.mx, this.input.mz) > 0.2 : true;
+      if (pushing) {
+        const cap = maxSpd * (limbTarget ? 1.3 : 1.05);
+        let dvx = clamp((tx - this.x) * 7, -cap, cap) - this.vx;
+        let dvz = clamp((tz - this.z) * 7, -cap * 1.2, cap * 1.2) - this.vz;
+        const acc = (limbTarget ? 18 : 10) * dt;
+        const dl = Math.hypot(dvx, dvz);
+        if (dl > acc) {
+          dvx *= acc / dl;
+          dvz *= acc / dl;
+        }
+        this.vx += dvx;
+        this.vz += dvz;
+      } else {
+        const sp = Math.hypot(this.vx, this.vz);
+        const k = sp > 1e-4 ? Math.max(0, sp - 2.2 * dt) / sp : 0;
+        this.vx *= k;
+        this.vz *= k;
+      }
+    } else {
+      let dvx = clamp((tx - this.x) * 7, -maxSpd, maxSpd) - this.vx;
+      let dvz = clamp((tz - this.z) * 7, -maxSpd * 1.2, maxSpd * 1.2) - this.vz;
+      const acc = 22 * dt;
+      const dl = Math.hypot(dvx, dvz);
+      if (dl > acc) {
+        dvx *= acc / dl;
+        dvz *= acc / dl;
+      }
+      this.vx += dvx;
+      this.vz += dvz;
     }
-    this.vx += dvx;
-    this.vz += dvz;
+    // a slide stops at the posts and the goal line, it doesn't carry into the net
+    const pz0 = this.z;
     this.x += this.vx * dt;
     this.z += this.vz * dt;
-    this.x = s > 0 ? Math.min(this.x, netX - 0.2) : Math.max(this.x, netX + 0.2);
+    if (s > 0 ? this.x > netX - 0.2 : this.x < netX + 0.2) {
+      this.x = netX - s * 0.2;
+      this.vx = 0;
+    }
     this.z = clamp(this.z, -6, 6);
+    if (human && Math.abs(this.z) > GOAL.HW + 0.45 && Math.abs(this.z) > Math.abs(pz0) && -s * (this.x - netX) < 1.2) {
+      this.z = pz0;
+      this.vz = 0;
+    }
 
     // face the puck, within limits
     const fa = Math.atan2(px - this.x, pz - this.z);
-    const human = this.controlled && !game.autoGoalie;
     const lim = human ? 1.45 : 1.2;
     const rel = clamp(angleTo(this.baseFacing, fa), -lim, lim);
     this.facing = rotateToward(this.facing, wrapAngle(this.baseFacing + rel), (human ? 10 : 6) * dt);
