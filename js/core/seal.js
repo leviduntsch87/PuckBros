@@ -33,12 +33,26 @@ export async function open(box, privateKey) {
 }
 
 // the admin key (a passphrase) unlocks the private key; throws if it is wrong
-export async function unwrapAdminKey(passphrase, wrapped) {
+export async function unwrapAdminKey(passphrase, wrapped, algo = 'ECDH') {
   const base = await subtle().importKey('raw', te.encode(passphrase.trim()), 'PBKDF2', false, ['deriveKey']);
   const kek = await subtle().deriveKey({ name: 'PBKDF2', salt: unb64(wrapped.salt), iterations: wrapped.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
   const pkcs8 = await subtle().decrypt({ name: 'AES-GCM', iv: unb64(wrapped.iv) }, kek, unb64(wrapped.ct));
-  const key = await subtle().importKey('pkcs8', pkcs8, { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
-  return key;
+  return subtle().importKey('pkcs8', pkcs8, { name: algo, namedCurve: 'P-256' }, true, algo === 'ECDSA' ? ['sign'] : ['deriveBits']);
 }
 export const exportKey = async (k) => subtle().exportKey('jwk', k);
-export const importKey = async (jwk) => subtle().importKey('jwk', jwk, { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+export const importKey = async (jwk, algo = 'ECDH') => subtle().importKey('jwk', jwk, { name: algo, namedCurve: 'P-256' }, true, algo === 'ECDSA' ? ['sign'] : ['deriveBits']);
+
+// admin commands: signed by the admin, checked by every game
+const SIG = { name: 'ECDSA', hash: 'SHA-256' };
+export async function signText(text, signKey) {
+  return b64(await subtle().sign(SIG, signKey, te.encode(text)));
+}
+let signPub = null;
+export async function verifyText(text, sig, publicJwk) {
+  if (!signPub) signPub = await subtle().importKey('jwk', { ...publicJwk, ext: true }, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  try {
+    return await subtle().verify(SIG, signPub, unb64(sig), te.encode(text));
+  } catch {
+    return false;
+  }
+}

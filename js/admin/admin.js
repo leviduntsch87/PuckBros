@@ -11,12 +11,14 @@ import { STICKS, stickById } from '../core/gear.js';
 import { DRILLS } from '../game/drills.js';
 import { syncAccount, unsyncAccount } from '../core/sync.js';
 import { hashPassword, makeSalt, ACCOUNTS_KEY, CURRENT_KEY, GUEST_ID, START_TOKENS } from '../core/profile.js';
-import { ADMIN_KEY_WRAPPED, ACCOUNT_TOPIC, SYNC_ACCOUNTS } from '../core/config.js';
-import { open as openBox, unwrapAdminKey, exportKey, importKey, canSeal } from '../core/seal.js';
+import { ADMIN_KEY_WRAPPED, ADMIN_SIGN_WRAPPED, ACCOUNT_TOPIC, COMMAND_TOPIC, SYNC_ACCOUNTS } from '../core/config.js';
+import { open as openBox, unwrapAdminKey, exportKey, importKey, canSeal, signText } from '../core/seal.js';
 
 const KEY_STORE = 'puckbros.admin.key.v1'; // the unlocked admin key, if remembered
 const SESSION_KEY = 'puckbros.admin.session.v2';
 const REMOTE_STORE = 'puckbros.admin.remote.v1'; // accounts received from other devices
+const PENDING_STORE = 'puckbros.admin.pending.v1'; // edits waiting for a player's game
+const STAT_FIELDS = [['games', 'Games'], ['wins', 'Wins'], ['losses', 'Losses'], ['goals', 'Goals'], ['assists', 'Assists'], ['shots', 'Shots'], ['saves', 'Saves'], ['hits', 'Hits'], ['time', 'Time (sec)'], ['drills', 'Drill runs'], ['golds', 'Gold medals']];
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ storage
@@ -64,7 +66,7 @@ function saveDb(db) {
 const currentId = () => ls.get(CURRENT_KEY) || GUEST_ID;
 
 // one account -> flat row for the tables
-function row(id, a, remote = false) {
+function row(id, a, remote = false, pend = null) {
   fix(a);
   const s = a.stats;
   const drills = DRILLS.map((d) => a.drills[d.id] || { best: 0, medal: 0, plays: 0 });
@@ -72,6 +74,7 @@ function row(id, a, remote = false) {
     id,
     a,
     remote,
+    pending: pend,
     guest: id === GUEST_ID,
     me: !remote && id === currentId(),
     name: a.name || '(no name)',
@@ -105,8 +108,77 @@ function row(id, a, remote = false) {
 function allRows() {
   const db = loadDb();
   const rows = Object.entries(db).map(([id, a]) => row(id, a));
-  for (const [id, r] of remote) if (!db[id]) rows.push(row(id, r.a, true));
+  for (const [id, r] of remote) if (!db[id]) rows.push(remoteRow(id));
   return rows;
+}
+// a remote account as it will be once its pending edits are applied
+function remoteRow(id) {
+  const r = remote.get(id);
+  const p = pending.get(id);
+  const a = structuredClone(r.a);
+  fix(a);
+  if (p) for (const op of p.ops) applyOp(a, op);
+  return row(id, a, true, p || null);
+}
+
+// ------------------------------------------------------------------ edits
+// One edit is an op; the game applies the same ops (js/core/profile.js applyAdmin).
+const intv = (v, max = 1e9) => Math.max(0, Math.min(max, Math.round(Number(v) || 0)));
+function applyOp(a, op) {
+  if (op.op === 'tokensAdd') {
+    a.tokens = intv(a.tokens + op.n, 1e7);
+    if (op.n > 0) a.stats.earned += op.n;
+  } else if (op.op === 'tokensSet') a.tokens = intv(op.n, 1e7);
+  else if (op.op === 'give' && !a.owned.includes(op.stick)) a.owned.push(op.stick);
+  else if (op.op === 'take' && op.stick !== 'classic') {
+    a.owned = a.owned.filter((x) => x !== op.stick);
+    if (a.stick === op.stick) a.stick = 'classic';
+  } else if (op.op === 'equip' && a.owned.includes(op.stick)) a.stick = op.stick;
+  else if (op.op === 'name') a.name = op.name.trim().slice(0, 16);
+  else if (op.op === 'stats') for (const [k] of STAT_FIELDS) if (k in op.stats) a.stats[k] = intv(op.stats[k]);
+  else if (op.op === 'reset') {
+    a.stats = { ...blankStats(), earned: a.stats.earned };
+    a.drills = {};
+  }
+}
+const pending = new Map(); // email -> { at, ops, syncId }
+try {
+  for (const [id, p] of Object.entries(JSON.parse(ls.get(PENDING_STORE) || '{}'))) if (p && Array.isArray(p.ops)) pending.set(id, p);
+} catch {}
+const savePending = () => ls.set(PENDING_STORE, JSON.stringify(Object.fromEntries(pending)));
+let signKey = null;
+
+// apply ops to one account: here for accounts in this browser, by signed command for the rest
+async function edit(id, ops) {
+  const db = loadDb();
+  if (db[id]) {
+    fix(db[id]);
+    ops.forEach((op) => applyOp(db[id], op));
+    saveDb(db);
+    syncAccount(id, db[id], 500);
+    return 'done';
+  }
+  const r = remote.get(id);
+  if (!r || !r.syncId || !signKey || !relayMod) return 'failed';
+  const prev = pending.get(id);
+  // every edit gets its own increasing number, so each game applies it exactly once
+  const first = Math.max(Date.now(), prev ? prev.at + 1 : 0, (r.a.cmdAt || 0) + 1);
+  const fresh = ops.map((op, i) => ({ ...op, id: first + i }));
+  const at = first + ops.length - 1;
+  // everything not yet confirmed goes in one command (the servers keep only the latest)
+  const all = (prev ? prev.ops : []).concat(fresh).slice(-150);
+  const body = JSON.stringify({ v: 1, syncId: r.syncId, email: id, at, ops: all });
+  relayMod.relayRetain(COMMAND_TOPIC + r.syncId, { body, sig: await signText(body, signKey) });
+  pending.set(id, { at, ops: all, syncId: r.syncId });
+  savePending();
+  return 'sent';
+}
+async function editAndShow(id, ops, msg) {
+  const res = await edit(id, ops);
+  if (res === 'failed') return toast('Could not send that: the sync servers are not connected.');
+  toast(res === 'sent' ? `${msg}. It applies as soon as their game is open.` : msg);
+  render();
+  if (openId === id && !$('drawer').hidden) openAccount(id);
 }
 
 // ------------------------------------------------------------------ accounts from other devices
@@ -136,14 +208,20 @@ async function onRemote(m) {
   const syncId = m.topic ? m.topic.slice(ACCOUNT_TOPIC.length) : (old && old.syncId);
   remote.set(id, {
     syncId,
-    a: { email: id, name: s.name.slice(0, 16), created: +s.created || 0, updated: +s.updated || 0, tokens: +s.tokens || 0, owned: Array.isArray(s.owned) ? s.owned.map(String) : ['classic'], stick: String(s.stick || 'classic'), stats: s.stats || {}, drills: s.drills && typeof s.drills === 'object' ? s.drills : {}, syncId },
+    a: { email: id, name: s.name.slice(0, 16), created: +s.created || 0, updated: +s.updated || 0, tokens: +s.tokens || 0, owned: Array.isArray(s.owned) ? s.owned.map(String) : ['classic'], stick: String(s.stick || 'classic'), stats: s.stats || {}, drills: s.drills && typeof s.drills === 'object' ? s.drills : {}, syncId, cmdAt: +s.cmdAt || 0 },
   });
   saveRemote();
+  const p = pending.get(id);
+  if (p && (+s.cmdAt || 0) >= p.at) {
+    pending.delete(id);
+    savePending();
+    if (!$('app').hidden) toast(`${s.name}'s game applied your changes`);
+  }
   clearTimeout(renderSoon);
   renderSoon = setTimeout(() => {
     if ($('app').hidden) return;
     render(true);
-    if (openId && !$('drawer').hidden && !loadDb()[openId]) openAccount(openId);
+    if (openId === id && !$('drawer').hidden && !loadDb()[openId]) openAccount(openId);
   }, 250);
 }
 let relayMod = null;
@@ -203,7 +281,7 @@ function h(tag, attrs, ...kids) {
 const pill = (text, cls = '') => h('span', { class: 'pill ' + cls }, text);
 const medal = (m) => h('span', { class: 'medal m' + m, title: ['none', 'bronze', 'silver', 'gold'][m] });
 const stickBar = (st) => h('span', { class: 'stick', title: st.name }, [st.knob, st.shaft, st.accent, st.shaft, st.blade, st.tape].map((c) => h('i', { style: `background:${hex(c)}` })));
-const nameCell = (r) => h('span', {}, h('b', {}, r.name), ' ', r.guest && pill('guest', 'guest'), ' ', r.me && pill('signed in', 'me'), ' ', r.remote && pill('other device', 'remote'));
+const nameCell = (r) => h('span', {}, h('b', {}, r.name), ' ', r.guest && pill('guest', 'guest'), ' ', r.me && pill('signed in', 'me'), ' ', r.remote && pill('other device', 'remote'), ' ', r.pending && pill('changes waiting', 'weak'));
 
 let toastTimer = 0;
 function toast(msg) {
@@ -327,7 +405,7 @@ function viewAccounts() {
   const rows = filterRows(allRows());
   return [
     h('h2', {}, 'Accounts'),
-    toolbar(h('button', { class: 'btn primary', onclick: newAccountForm }, '+ New account')),
+    toolbar([h('button', { class: 'btn', onclick: everyoneForm }, 'Edit everyone'), h('button', { class: 'btn primary', onclick: newAccountForm }, '+ New account')]),
     table([
       { key: 'name', label: 'Player name', fmt: nameCell },
       { key: 'email', label: 'Email' },
@@ -502,139 +580,151 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('drawer').hidden) closeDrawer();
 });
 
-function mutate(id, f, msg) {
-  const db = loadDb();
-  if (!db[id]) return toast('That account no longer exists.');
-  f(fix(db[id]), db);
-  saveDb(db);
-  if (db[id]) syncAccount(id, db[id], 500);
-  if (msg) toast(msg);
-  render();
-  if (db[id]) openAccount(id);
-}
-
 function openAccount(id) {
   const db = loadDb();
-  if (!db[id] && remote.has(id)) return openRemote(id);
-  if (!db[id]) return closeDrawer();
+  const local = !!db[id];
+  if (!local && !remote.has(id)) return closeDrawer();
   openId = id;
-  const r = row(id, db[id]);
+  const r = local ? row(id, db[id]) : remoteRow(id);
   const a = r.a;
+  const go = (ops, msg) => editAndShow(id, ops, msg);
   const tokInp = h('input', { type: 'number', step: '1', placeholder: 'e.g. 50 or -20' });
   const nameInp = h('input', { type: 'text', maxlength: 16, value: a.name });
   const pwInp = h('input', { type: 'password', placeholder: 'New password (6+ characters)', autocomplete: 'new-password' });
+  const statInps = STAT_FIELDS.map(([k, label]) => [k, h('input', { type: 'number', min: 0, step: 1, value: a.stats[k] || 0, 'aria-label': label })]);
   const body = [
-    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, r.name), r.guest && pill('guest', 'guest'), r.me && pill('signed in', 'me'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', 'data-close': true, onclick: closeDrawer }, '✕')),
+    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, r.name), r.guest && pill('guest', 'guest'), r.me && pill('signed in', 'me'), r.remote && pill('other device', 'remote'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')),
+    r.pending && h('p', { class: 'pending-note' }, `Changes waiting: ${r.pending.ops.length} edit${r.pending.ops.length === 1 ? '' : 's'} sent ${dateTime(r.pending.at)}. They apply as soon as ${r.name}'s game is open, and this page confirms it. The numbers below already include them.`),
     h('div', { class: 'kv', style: 'margin-top:12px' },
       h('div', { class: 'k' }, 'Email'), h('div', { class: 'v' }, r.email || '— (guest slot)'),
       h('div', { class: 'k' }, 'Created'), h('div', { class: 'v' }, dateTime(r.created)),
+      r.remote && [h('div', { class: 'k' }, 'Last synced'), h('div', { class: 'v' }, dateTime(remote.get(id).a.updated))],
       h('div', { class: 'k' }, 'Tokens'), h('div', { class: 'v' }, h('b', {}, num(r.tokens)), h('span', { class: 'muted' }, ` · ${num(r.earned)} earned · ${num(r.spent)} spent`)),
-      h('div', { class: 'k' }, 'Password'), h('div', { class: 'v' }, r.guest ? '—' : r.hashKind === 'PBKDF2' ? 'Set (PBKDF2-SHA256, salted)' : r.hashKind === 'fallback' ? 'Set (fallback hash: made over plain http)' : 'Not set'),
+      h('div', { class: 'k' }, 'Password'), h('div', { class: 'v' }, r.guest ? '—' : r.remote ? 'Set (stays on the player\'s device)' : r.hashKind === 'PBKDF2' ? 'Set (PBKDF2-SHA256, salted)' : r.hashKind === 'fallback' ? 'Set (fallback hash: made over plain http)' : 'Not set'),
       h('div', { class: 'k' }, 'Time played'), h('div', { class: 'v' }, dur(r.time))),
 
-    h('h3', {}, 'Career'),
-    h('div', { class: 'tiles' },
-      tile('GP', r.games, `${r.wins}-${r.losses}`), tile('Points', r.points, `${r.goals} G · ${r.assists} A`),
-      tile('Shots', r.shots, r.shots ? pct(r.shPct) : ''), tile('Saves', r.saves), tile('Hits', r.hits)),
+    h('h3', {}, 'Tokens'),
+    h('div', { class: 'row' }, tokInp,
+      h('button', { class: 'btn', onclick: () => {
+        const v = Math.round(Number(tokInp.value));
+        if (!v) return toast('Enter an amount, like 50 or -20.');
+        go([{ op: 'tokensAdd', n: v }], `${v > 0 ? 'Gave' : 'Took'} ${Math.abs(v)} tokens`);
+      } }, 'Give / take'),
+      h('button', { class: 'btn', onclick: () => {
+        if (tokInp.value === '' || !(Number(tokInp.value) >= 0)) return toast('Enter the new balance.');
+        go([{ op: 'tokensSet', n: Math.round(Number(tokInp.value)) }], `Balance set to ${Math.round(Number(tokInp.value))}`);
+      } }, 'Set balance')),
+
+    h('h3', {}, 'Sticks (tick to give, untick to take, ★ to equip)'),
+    h('div', { class: 'sticks-own' }, STICKS.map((s) => {
+      const own = a.owned.includes(s.id);
+      return h('label', { class: a.stick === s.id ? 'eq' : '' },
+        h('input', { type: 'checkbox', checked: own, disabled: s.id === 'classic', onchange: (e) => go([{ op: e.target.checked ? 'give' : 'take', stick: s.id }], `${e.target.checked ? 'Gave' : 'Took'} ${s.name}`) }),
+        stickBar(s), h('span', { style: 'flex:1' }, s.name),
+        own && a.stick !== s.id && h('button', { class: 'btn ghost sm', title: 'Equip', onclick: (e) => { e.preventDefault(); go([{ op: 'equip', stick: s.id }], `Equipped ${s.name}`); } }, '★'));
+    })),
+
+    h('h3', {}, 'Stats'),
+    h('div', { class: 'stat-edit' }, statInps.map(([k, inp]) => h('label', {}, h('span', {}, STAT_FIELDS.find((f) => f[0] === k)[1]), inp))),
+    h('div', { class: 'row', style: 'margin-top:8px' },
+      h('button', { class: 'btn', onclick: () => {
+        const stats = {};
+        for (const [k, inp] of statInps) if (Number(inp.value) !== (a.stats[k] || 0)) stats[k] = intv(inp.value);
+        if (!Object.keys(stats).length) return toast('Change a number first.');
+        go([{ op: 'stats', stats }], 'Stats saved');
+      } }, 'Save stats'),
+      h('button', { class: 'btn', onclick: () => confirm(`Reset ${r.name}'s stats and drill scores to zero? Tokens and sticks stay.`) && go([{ op: 'reset' }], 'Stats reset') }, 'Reset all stats')),
 
     h('h3', {}, 'Drills'),
     h('table', { class: 'mini' }, h('tbody', {}, DRILLS.map((d, i) => h('tr', {}, h('td', {}, medal(r.drillData[i].medal), d.name), h('td', { class: 'n' }, r.drillData[i].best ? num(r.drillData[i].best) : '—'), h('td', { class: 'n muted' }, `${r.drillData[i].plays}×`))))),
 
-    h('h3', {}, 'Sticks (tick to give, ★ to equip)'),
-    h('div', { class: 'sticks-own' }, STICKS.map((s) => {
-      const own = a.owned.includes(s.id);
-      return h('label', { class: a.stick === s.id ? 'eq' : '' },
-        h('input', { type: 'checkbox', checked: own, disabled: s.id === 'classic', onchange: (e) => mutate(id, (acc) => {
-          if (e.target.checked) acc.owned.includes(s.id) || acc.owned.push(s.id);
-          else {
-            acc.owned = acc.owned.filter((x) => x !== s.id);
-            if (acc.stick === s.id) acc.stick = 'classic';
-          }
-        }, e.target.checked ? `Gave ${s.name}` : `Removed ${s.name}`) }),
-        stickBar(s), h('span', { style: 'flex:1' }, s.name),
-        own && a.stick !== s.id && h('button', { class: 'btn ghost sm', title: 'Equip', onclick: (e) => { e.preventDefault(); mutate(id, (acc) => (acc.stick = s.id), `Equipped ${s.name}`); } }, '★'));
-    })),
-
-    h('h3', {}, 'Actions'),
+    h('h3', {}, 'Account'),
     h('div', { class: 'actions' },
       h('div', { class: 'row' }, nameInp, h('button', { class: 'btn', onclick: () => {
         const v = nameInp.value.trim().slice(0, 16);
         if (!v) return toast('Enter a name.');
-        mutate(id, (acc) => (acc.name = v), 'Renamed');
+        go([{ op: 'name', name: v }], 'Renamed');
       } }, 'Rename')),
-      h('div', { class: 'row' }, tokInp,
-        h('button', { class: 'btn', onclick: () => {
-          const v = Math.round(Number(tokInp.value));
-          if (!v) return toast('Enter an amount.');
-          mutate(id, (acc) => {
-            acc.tokens = Math.max(0, acc.tokens + v);
-            if (v > 0) acc.stats.earned += v;
-          }, `${v > 0 ? 'Added' : 'Took'} ${Math.abs(v)} tokens`);
-        } }, '± Tokens'),
-        h('button', { class: 'btn', onclick: () => {
-          const v = Math.round(Number(tokInp.value));
-          if (!(v >= 0) || tokInp.value === '') return toast('Enter the new balance.');
-          mutate(id, (acc) => (acc.tokens = v), `Balance set to ${v}`);
-        } }, 'Set')),
-      !r.guest && h('div', { class: 'row' }, pwInp, h('button', { class: 'btn', onclick: async () => {
+      local && !r.guest && h('div', { class: 'row' }, pwInp, h('button', { class: 'btn', onclick: async () => {
         const pw = pwInp.value;
         if (pw.length < 6) return toast('Use at least 6 characters.');
         const salt = makeSalt();
         const hash = await hashPassword(pw, salt);
-        mutate(id, (acc) => Object.assign(acc, { salt, hash }), 'Password changed');
+        const d = loadDb();
+        Object.assign(d[id], { salt, hash });
+        saveDb(d);
+        toast('Password changed');
+        openAccount(id);
       } }, 'Set password')),
       h('div', { class: 'row' },
-        h('button', { class: 'btn', onclick: () => confirm(`Reset ${r.name}'s stats and drill scores? Tokens and sticks stay.`) && mutate(id, (acc) => { acc.stats = { ...blankStats(), earned: acc.stats.earned }; acc.drills = {}; }, 'Stats reset') }, 'Reset stats'),
-        r.me && !r.guest && h('button', { class: 'btn', onclick: () => { ls.del(CURRENT_KEY); toast('Signed out'); render(); openAccount(id); } }, 'Sign out'),
+        local && r.me && !r.guest && h('button', { class: 'btn', onclick: () => { ls.del(CURRENT_KEY); toast('Signed out'); render(); openAccount(id); } }, 'Sign out'),
+        r.pending && h('button', { class: 'btn', onclick: () => { pending.delete(id); savePending(); if (relayMod) relayMod.relayRetain(COMMAND_TOPIC + remote.get(id).syncId, null); toast('Waiting changes cancelled'); render(); openAccount(id); } }, 'Cancel waiting changes'),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'btn danger', onclick: () => {
-          if (!confirm(r.guest ? 'Clear the Guest progress?' : `Delete ${r.name} (${r.email})? This cannot be undone.`)) return;
-          const d = loadDb();
-          unsyncAccount(d[id]);
-          delete d[id];
-          remote.delete(id);
-          saveRemote();
-          saveDb(d);
-          if (currentId() === id) ls.del(CURRENT_KEY);
-          closeDrawer();
-          render();
-          toast(r.guest ? 'Guest cleared' : 'Account deleted');
-        } }, r.guest ? 'Clear guest' : 'Delete account'))),
+        local
+          ? h('button', { class: 'btn danger', onclick: () => {
+            if (!confirm(r.guest ? 'Clear the Guest progress?' : `Delete ${r.name} (${r.email})? This cannot be undone.`)) return;
+            const d = loadDb();
+            unsyncAccount(d[id]);
+            delete d[id];
+            remote.delete(id);
+            saveRemote();
+            saveDb(d);
+            if (currentId() === id) ls.del(CURRENT_KEY);
+            closeDrawer();
+            render();
+            toast(r.guest ? 'Guest cleared' : 'Account deleted');
+          } }, r.guest ? 'Clear guest' : 'Delete account')
+          : h('button', { class: 'btn danger', onclick: () => {
+            if (!confirm(`Remove ${r.name} from this list? It comes back if they play again. (Their account stays on their device.)`)) return;
+            unsyncAccount({ syncId: remote.get(id).syncId });
+            remote.delete(id);
+            saveRemote();
+            closeDrawer();
+            render();
+            toast('Removed from the list');
+          } }, 'Remove from list'))),
   ];
-  $('drawerBody').replaceChildren(...body);
+  $('drawerBody').replaceChildren(...body.filter(Boolean));
   $('drawer').hidden = false;
 }
 
-function openRemote(id) {
-  openId = id;
-  const rec = remote.get(id);
-  const r = row(id, rec.a, true);
+// the same edit for every account
+function everyoneForm() {
+  const ids = allRows().filter((r) => !r.guest).map((r) => r.id);
+  const tokInp = h('input', { type: 'number', step: '1', placeholder: 'e.g. 100 or -50' });
+  const stickSel = h('select', {}, STICKS.filter((s) => s.id !== 'classic').map((s) => h('option', { value: s.id }, s.name)));
+  const run = async (ops, msg) => {
+    if (!ids.length) return toast('There are no accounts yet.');
+    let sent = 0, failed = 0;
+    for (const id of ids) {
+      const res = await edit(id, ops);
+      if (res === 'sent') sent++;
+      if (res === 'failed') failed++;
+    }
+    render();
+    toast(`${msg} for ${ids.length - failed} accounts${sent ? ` (${sent} apply when their game is open)` : ''}${failed ? `. ${failed} could not be sent: sync servers not connected` : ''}.`);
+  };
   $('drawerBody').replaceChildren(
-    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, r.name), pill('other device', 'remote'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')),
-    h('div', { class: 'kv', style: 'margin-top:12px' },
-      h('div', { class: 'k' }, 'Email'), h('div', { class: 'v' }, r.email),
-      h('div', { class: 'k' }, 'Created'), h('div', { class: 'v' }, dateTime(r.created)),
-      h('div', { class: 'k' }, 'Last synced'), h('div', { class: 'v' }, dateTime(rec.a.updated)),
-      h('div', { class: 'k' }, 'Tokens'), h('div', { class: 'v' }, h('b', {}, num(r.tokens)), h('span', { class: 'muted' }, ` · ${num(r.earned)} earned · ${num(r.spent)} spent`)),
-      h('div', { class: 'k' }, 'Password'), h('div', { class: 'v' }, 'Set (stays on the player\'s device)'),
-      h('div', { class: 'k' }, 'Time played'), h('div', { class: 'v' }, dur(r.time)),
-      h('div', { class: 'k' }, 'Stick'), h('div', { class: 'v' }, stickBar(stickById(r.stick)), ' ', stickById(r.stick).name)),
-    h('h3', {}, 'Career'),
-    h('div', { class: 'tiles' }, tile('GP', r.games, `${r.wins}-${r.losses}`), tile('Points', r.points, `${r.goals} G · ${r.assists} A`), tile('Shots', r.shots, r.shots ? pct(r.shPct) : ''), tile('Saves', r.saves), tile('Hits', r.hits)),
-    h('h3', {}, 'Drills'),
-    h('table', { class: 'mini' }, h('tbody', {}, DRILLS.map((d, i) => h('tr', {}, h('td', {}, medal(r.drillData[i].medal), d.name), h('td', { class: 'n' }, r.drillData[i].best ? num(r.drillData[i].best) : '—'), h('td', { class: 'n muted' }, `${r.drillData[i].plays}×`))))),
-    h('h3', {}, `Sticks owned (${r.owned})`),
-    h('div', { class: 'row' }, r.a.owned.map((sid) => h('span', { class: 'pill', style: 'display:inline-flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0' }, stickBar(stickById(sid)), stickById(sid).name))),
-    h('p', { class: 'muted', style: 'margin-top:18px' }, 'This account is saved on another device, so it is view-only here. It updates on its own whenever its player plays.'),
-    h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn danger', onclick: () => {
-      if (!confirm(`Remove ${r.name} from this list? It comes back if they play again.`)) return;
-      unsyncAccount({ syncId: rec.syncId });
-      remote.delete(id);
-      saveRemote();
-      closeDrawer();
-      render();
-      toast('Removed from the list');
-    } }, 'Remove from list')));
+    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Edit everyone'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')),
+    h('p', { class: 'muted' }, `Applies to all ${ids.length} accounts. Accounts on other devices get the change as soon as their game is open.`),
+    h('h3', {}, 'Tokens'),
+    h('div', { class: 'row' }, tokInp,
+      h('button', { class: 'btn', onclick: () => {
+        const v = Math.round(Number(tokInp.value));
+        if (!v) return toast('Enter an amount, like 100 or -50.');
+        if (confirm(`${v > 0 ? 'Give' : 'Take'} ${Math.abs(v)} tokens ${v > 0 ? 'to' : 'from'} all ${ids.length} accounts?`)) run([{ op: 'tokensAdd', n: v }], `${v > 0 ? 'Gave' : 'Took'} ${Math.abs(v)} tokens`);
+      } }, 'Give / take'),
+      h('button', { class: 'btn', onclick: () => {
+        if (tokInp.value === '' || !(Number(tokInp.value) >= 0)) return toast('Enter the new balance.');
+        const v = Math.round(Number(tokInp.value));
+        if (confirm(`Set everyone's balance to ${v} tokens?`)) run([{ op: 'tokensSet', n: v }], `Balance set to ${v}`);
+      } }, 'Set balance')),
+    h('h3', {}, 'Sticks'),
+    h('div', { class: 'row' }, stickSel,
+      h('button', { class: 'btn', onclick: () => run([{ op: 'give', stick: stickSel.value }], `Gave ${stickById(stickSel.value).name}`) }, 'Give to everyone'),
+      h('button', { class: 'btn', onclick: () => confirm(`Take ${stickById(stickSel.value).name} from everyone?`) && run([{ op: 'take', stick: stickSel.value }], `Took ${stickById(stickSel.value).name}`) }, 'Take from everyone')),
+    h('h3', {}, 'Stats'),
+    h('button', { class: 'btn danger', onclick: () => confirm(`Reset the stats and drill scores of all ${ids.length} accounts to zero? Tokens and sticks stay.`) && run([{ op: 'reset' }], 'Stats reset') }, 'Reset everyone\'s stats'));
   $('drawer').hidden = false;
 }
 
@@ -728,9 +818,10 @@ function wipeAll() {
 
 // ------------------------------------------------------------------ admin key
 // The admin key unlocks this page and the sealed accounts from other devices.
-async function unlockWith(key, remember) {
-  privKey = key;
-  if (remember) ls.set(KEY_STORE, JSON.stringify(await exportKey(key)));
+async function unlockWith(keys, remember) {
+  privKey = keys.box;
+  signKey = keys.sign;
+  if (remember) ls.set(KEY_STORE, JSON.stringify({ box: await exportKey(keys.box), sign: await exportKey(keys.sign) }));
   try {
     sessionStorage.setItem(SESSION_KEY, '1');
   } catch {}
@@ -745,6 +836,7 @@ function lock() {
     sessionStorage.removeItem(SESSION_KEY);
   } catch {}
   privKey = null;
+  signKey = null;
   closeDrawer();
   showLock();
 }
@@ -763,8 +855,9 @@ $('lockForm').addEventListener('submit', async (e) => {
   $('lockBtn').disabled = true;
   $('lockErr').textContent = '';
   try {
-    const key = await unwrapAdminKey($('pin').value, ADMIN_KEY_WRAPPED);
-    await unlockWith(key, $('remember').checked);
+    const box = await unwrapAdminKey($('pin').value, ADMIN_KEY_WRAPPED);
+    const sign = await unwrapAdminKey($('pin').value, ADMIN_SIGN_WRAPPED, 'ECDSA');
+    await unlockWith({ box, sign }, $('remember').checked);
   } catch {
     $('pin').value = '';
     $('lockErr').textContent = 'That admin key is not right.';
@@ -782,11 +875,12 @@ addEventListener('storage', (e) => {
 });
 
 (async () => {
-  let key = null;
+  let keys = null;
   try {
-    const jwk = JSON.parse(ls.get(KEY_STORE) || 'null');
-    if (jwk && canSeal()) key = await importKey(jwk);
+    const st = JSON.parse(ls.get(KEY_STORE) || 'null');
+    // (a key remembered before admin edits existed has no signing key: sign in again once)
+    if (st && st.box && st.sign && canSeal()) keys = { box: await importKey(st.box), sign: await importKey(st.sign, 'ECDSA') };
   } catch {}
-  if (key) unlockWith(key, false);
+  if (keys) unlockWith(keys, false);
   else showLock();
 })();

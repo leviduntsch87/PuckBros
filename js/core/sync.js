@@ -4,8 +4,8 @@
 // parties (one stored message per account), so admin.html sees every account
 // from every device, live. See config.js.
 
-import { SYNC_ACCOUNTS, ADMIN_PUBLIC_KEY, ACCOUNT_TOPIC } from './config.js';
-import { seal, canSeal } from './seal.js';
+import { SYNC_ACCOUNTS, ADMIN_PUBLIC_KEY, ACCOUNT_TOPIC, COMMAND_TOPIC, ADMIN_SIGN_PUBLIC } from './config.js';
+import { seal, canSeal, verifyText } from './seal.js';
 
 const queue = new Map(); // syncId -> [id, account]
 let timer = 0;
@@ -25,6 +25,10 @@ let relay = null;
 const getRelay = () => (relay ||= import('../net/relay.js'));
 
 export const syncEnabled = () => SYNC_ACCOUNTS && canSeal();
+// connect early so a new sign-up goes out at once
+export function warmSync() {
+  if (syncEnabled()) getRelay().then((r) => r.warmRelay());
+}
 
 export function summary(id, a) {
   const s = a.stats || {};
@@ -41,7 +45,28 @@ export function summary(id, a) {
       shots: s.shots | 0, saves: s.saves | 0, hits: s.hits | 0, drills: s.drills | 0, golds: s.golds | 0, earned: s.earned | 0,
     },
     drills: a.drills || {},
+    cmdAt: a.cmdAt || 0, // the last admin edit this game has applied
   };
+}
+
+// Admin edits: the admin page keeps one signed command per account on the
+// servers; this game checks the signature and hands it to `apply`.
+const cmdWatch = new Set();
+export async function listenForAdmin(syncId, apply) {
+  if (!syncEnabled() || !syncId || cmdWatch.has(syncId)) return;
+  cmdWatch.add(syncId);
+  const { relaySubscribe } = await getRelay();
+  relaySubscribe(COMMAND_TOPIC + syncId, async (m) => {
+    if (!m || typeof m.body !== 'string' || typeof m.sig !== 'string' || m.body.length > 20000) return;
+    if (!(await verifyText(m.body, m.sig, ADMIN_SIGN_PUBLIC))) return;
+    let cmd;
+    try {
+      cmd = JSON.parse(m.body);
+    } catch {
+      return;
+    }
+    if (cmd && cmd.syncId === syncId) apply(cmd);
+  });
 }
 
 // queue an account to be sent; sends are batched and debounced

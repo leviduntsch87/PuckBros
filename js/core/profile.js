@@ -6,7 +6,7 @@
 // Without signing in you play as a Guest, whose progress is also kept here.
 
 import { STICKS, stickById } from './gear.js';
-import { syncAccount, syncEnabled } from './sync.js';
+import { syncAccount, syncEnabled, listenForAdmin, warmSync } from './sync.js';
 
 const KEY = 'puckbros.accounts.v1';
 const CUR = 'puckbros.current.v1';
@@ -45,11 +45,51 @@ function persist() {
 // syncing was switched on show up too
 if (syncEnabled())
   setTimeout(() => {
+    warmSync();
     const list = Object.entries(db).filter(([id]) => id !== GUEST);
     list.forEach(([, a]) => fix(a));
     if (list.length) persist();
     list.forEach(([id, a]) => syncAccount(id, a, 100));
+    list.forEach(([id, a]) => listenForAdmin(a.syncId, (cmd) => applyAdmin(id, cmd)));
   }, 300);
+
+// ---- edits sent by the admin page (signature already checked in sync.js)
+const STAT_KEYS = Object.keys(blankStats());
+const int = (v, max = 1e9) => Math.max(0, Math.min(max, Math.round(Number(v) || 0)));
+function applyAdmin(id, cmd) {
+  db = load();
+  const a = db[id];
+  if (!a || cmd.email !== id || !(cmd.at > (a.cmdAt || 0)) || !Array.isArray(cmd.ops)) return;
+  fix(a);
+  for (const op of cmd.ops.slice(0, 200)) {
+    // skip edits this game already applied from an earlier command
+    if (!op || typeof op !== 'object' || !(op.id > (a.cmdAt || 0))) continue;
+    if (op.op === 'tokensAdd') {
+      const n = Math.round(Number(op.n) || 0);
+      a.tokens = int(a.tokens + n, 1e7);
+      if (n > 0) a.stats.earned += n;
+    } else if (op.op === 'tokensSet') a.tokens = int(op.n, 1e7);
+    else if (op.op === 'give' && stickById(op.stick).id === op.stick && !a.owned.includes(op.stick)) a.owned.push(op.stick);
+    else if (op.op === 'take' && op.stick !== 'classic') {
+      a.owned = a.owned.filter((x) => x !== op.stick);
+      if (a.stick === op.stick) a.stick = 'classic';
+    } else if (op.op === 'equip' && a.owned.includes(op.stick)) a.stick = op.stick;
+    else if (op.op === 'name' && typeof op.name === 'string' && op.name.trim()) a.name = op.name.trim().slice(0, 16);
+    else if (op.op === 'stats' && op.stats && typeof op.stats === 'object') {
+      for (const k of STAT_KEYS) if (k in op.stats) a.stats[k] = int(op.stats[k]);
+    } else if (op.op === 'reset') {
+      a.stats = { ...blankStats(), earned: a.stats.earned };
+      a.drills = {};
+    }
+  }
+  a.cmdAt = cmd.at;
+  db[id] = a;
+  try {
+    localStorage.setItem(KEY, JSON.stringify(db));
+  } catch {}
+  syncAccount(id, a, 300); // tell the admin page it's done
+  emit();
+}
 function fresh(email, name) {
   return { email, name, created: Date.now(), tokens: START_TOKENS, owned: ['classic'], stick: 'classic', stats: blankStats(), drills: {} };
 }
@@ -151,6 +191,7 @@ export async function signUp(email, name, pw) {
   setCurrent(id);
   persist();
   syncAccount(id, acc, 300); // new accounts show on the admin page right away
+  listenForAdmin(acc.syncId, (cmd) => applyAdmin(id, cmd));
   return acc;
 }
 
