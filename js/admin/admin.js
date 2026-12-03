@@ -1,18 +1,22 @@
 // Puck Bros admin portal: accounts, players, teams, sticks and data.
 //
-// The game keeps its accounts in this browser's localStorage (see
-// js/core/profile.js), so this page reads and edits that same store. It is
-// protected by an admin PIN that is stored hashed, like account passwords.
+// The game keeps its accounts in each browser's localStorage (see
+// js/core/profile.js). This page edits the accounts in this browser and, live,
+// shows every account from every other device: each game sends a sealed copy of
+// its accounts (see js/core/sync.js) that only the admin key can open.
 // Password hashes are never shown.
 
 import { TEAMS, FIRST_NAMES, LAST_NAMES } from '../core/constants.js';
 import { STICKS, stickById } from '../core/gear.js';
 import { DRILLS } from '../game/drills.js';
-import { syncAccount } from '../core/sync.js';
+import { syncAccount, unsyncAccount } from '../core/sync.js';
 import { hashPassword, makeSalt, ACCOUNTS_KEY, CURRENT_KEY, GUEST_ID, START_TOKENS } from '../core/profile.js';
+import { ADMIN_KEY_WRAPPED, ACCOUNT_TOPIC, SYNC_ACCOUNTS } from '../core/config.js';
+import { open as openBox, unwrapAdminKey, exportKey, importKey, canSeal } from '../core/seal.js';
 
-const ADMIN_KEY = 'puckbros.admin.v1';
-const SESSION_KEY = 'puckbros.admin.session';
+const KEY_STORE = 'puckbros.admin.key.v1'; // the unlocked admin key, if remembered
+const SESSION_KEY = 'puckbros.admin.session.v2';
+const REMOTE_STORE = 'puckbros.admin.remote.v1'; // accounts received from other devices
 const $ = (id) => document.getElementById(id);
 
 // ------------------------------------------------------------------ storage
@@ -60,15 +64,16 @@ function saveDb(db) {
 const currentId = () => ls.get(CURRENT_KEY) || GUEST_ID;
 
 // one account -> flat row for the tables
-function row(id, a) {
+function row(id, a, remote = false) {
   fix(a);
   const s = a.stats;
   const drills = DRILLS.map((d) => a.drills[d.id] || { best: 0, medal: 0, plays: 0 });
   return {
     id,
     a,
+    remote,
     guest: id === GUEST_ID,
-    me: id === currentId(),
+    me: !remote && id === currentId(),
     name: a.name || '(no name)',
     email: id === GUEST_ID ? '' : a.email || id,
     created: a.created || 0,
@@ -97,7 +102,62 @@ function row(id, a) {
     hashKind: !a.hash ? 'none' : a.hash.startsWith('p1:') ? 'PBKDF2' : 'fallback',
   };
 }
-const allRows = () => Object.entries(loadDb()).map(([id, a]) => row(id, a));
+function allRows() {
+  const db = loadDb();
+  const rows = Object.entries(db).map(([id, a]) => row(id, a));
+  for (const [id, r] of remote) if (!db[id]) rows.push(row(id, r.a, true));
+  return rows;
+}
+
+// ------------------------------------------------------------------ accounts from other devices
+const remote = new Map(); // email -> { a, syncId }
+try {
+  for (const [id, r] of Object.entries(JSON.parse(ls.get(REMOTE_STORE) || '{}'))) if (r && r.a) remote.set(id, r);
+} catch {}
+const saveRemote = () => ls.set(REMOTE_STORE, JSON.stringify(Object.fromEntries(remote)));
+let privKey = null;
+let renderSoon = 0;
+async function onRemote(m) {
+  if (!privKey || !m || !m.box) return;
+  let s;
+  try {
+    s = await openBox(m.box, privKey);
+  } catch {
+    return; // not sealed for this admin key
+  }
+  if (!s || typeof s.email !== 'string' || typeof s.name !== 'string') return;
+  const id = s.email.trim().toLowerCase();
+  const old = remote.get(id);
+  if (old && (old.a.updated || 0) > (s.updated || 0)) return;
+  const syncId = m.topic ? m.topic.slice(ACCOUNT_TOPIC.length) : (old && old.syncId);
+  remote.set(id, {
+    syncId,
+    a: { email: id, name: s.name.slice(0, 16), created: +s.created || 0, updated: +s.updated || 0, tokens: +s.tokens || 0, owned: Array.isArray(s.owned) ? s.owned.map(String) : ['classic'], stick: String(s.stick || 'classic'), stats: s.stats || {}, drills: s.drills && typeof s.drills === 'object' ? s.drills : {}, syncId },
+  });
+  saveRemote();
+  clearTimeout(renderSoon);
+  renderSoon = setTimeout(() => {
+    if ($('app').hidden) return;
+    render(true);
+    if (openId && !$('drawer').hidden && !loadDb()[openId]) openAccount(openId);
+  }, 250);
+}
+let relayMod = null;
+async function startLive() {
+  if (!SYNC_ACCOUNTS || relayMod) return;
+  relayMod = await import('../net/relay.js');
+  relayMod.relaySubscribe(ACCOUNT_TOPIC + '+', (m, topic) => onRemote({ ...m, topic }));
+  setInterval(liveStatus, 1000);
+  liveStatus();
+}
+function liveStatus() {
+  const el = $('live');
+  if (!el) return;
+  const n = relayMod ? relayMod.relayLinks() : 0;
+  el.className = 'live ' + (n ? 'on' : 'off');
+  el.textContent = n ? `Live · ${remote.size} synced` : 'Connecting…';
+  el.title = n ? `Connected to ${n} of 4 sync servers. New accounts and stats appear here automatically.` : 'Connecting to the sync servers…';
+}
 // the Guest slot only counts once it has done something
 const hasProgress = (r) => !r.guest || r.games || r.drillsPlayed || r.tokens !== START_TOKENS || r.owned > 1 || r.time > 30;
 
@@ -137,7 +197,7 @@ function h(tag, attrs, ...kids) {
 const pill = (text, cls = '') => h('span', { class: 'pill ' + cls }, text);
 const medal = (m) => h('span', { class: 'medal m' + m, title: ['none', 'bronze', 'silver', 'gold'][m] });
 const stickBar = (st) => h('span', { class: 'stick', title: st.name }, [st.knob, st.shaft, st.accent, st.shaft, st.blade, st.tape].map((c) => h('i', { style: `background:${hex(c)}` })));
-const nameCell = (r) => h('span', {}, h('b', {}, r.name), ' ', r.guest && pill('guest', 'guest'), ' ', r.me && pill('signed in', 'me'));
+const nameCell = (r) => h('span', {}, h('b', {}, r.name), ' ', r.guest && pill('guest', 'guest'), ' ', r.me && pill('signed in', 'me'), ' ', r.remote && pill('other device', 'remote'));
 
 let toastTimer = 0;
 function toast(msg) {
@@ -281,7 +341,7 @@ function viewPlayers() {
   const rows = filterRows(allRows());
   return [
     h('h2', {}, 'Players'),
-    h('p', { class: 'muted' }, 'Career stats of every player on this device. In-game teammates and opponents are bots with names drawn fresh each game (see Teams).'),
+    h('p', { class: 'muted' }, 'Career stats of every player, from every device. In-game teammates and opponents are bots with names drawn fresh each game (see Teams).'),
     toolbar(),
     table([
       { key: 'name', label: 'Player', fmt: nameCell },
@@ -392,9 +452,9 @@ function viewData() {
           h('div', { class: 'k' }, 'Size'), h('div', { class: 'v' }, `${num(raw.length / 1024)} KB`),
           h('div', { class: 'k' }, 'Signed in'), h('div', { class: 'v' }, currentId() === GUEST_ID ? 'Guest' : currentId()))),
       h('div', { class: 'card' },
-        h('h3', {}, 'Admin'),
-        h('p', { class: 'muted' }, 'Change the admin PIN for this browser.'),
-        h('button', { class: 'btn', onclick: changePinForm }, 'Change admin PIN'),
+        h('h3', {}, 'Synced accounts'),
+        h('p', { class: 'muted' }, `${remote.size} accounts received from other devices are kept in this browser.`),
+        h('button', { class: 'btn', onclick: () => { remote.clear(); saveRemote(); render(); toast('Cleared. Accounts reappear as their players play.'); } }, 'Clear synced list'),
         h('h3', {}, 'Danger zone'),
         h('button', { class: 'btn danger', onclick: wipeAll }, 'Delete all accounts'))),
   ];
@@ -448,6 +508,7 @@ function mutate(id, f, msg) {
 
 function openAccount(id) {
   const db = loadDb();
+  if (!db[id] && remote.has(id)) return openRemote(id);
   if (!db[id]) return closeDrawer();
   openId = id;
   const r = row(id, db[id]);
@@ -522,7 +583,10 @@ function openAccount(id) {
         h('button', { class: 'btn danger', onclick: () => {
           if (!confirm(r.guest ? 'Clear the Guest progress?' : `Delete ${r.name} (${r.email})? This cannot be undone.`)) return;
           const d = loadDb();
+          unsyncAccount(d[id]);
           delete d[id];
+          remote.delete(id);
+          saveRemote();
           saveDb(d);
           if (currentId() === id) ls.del(CURRENT_KEY);
           closeDrawer();
@@ -531,6 +595,39 @@ function openAccount(id) {
         } }, r.guest ? 'Clear guest' : 'Delete account'))),
   ];
   $('drawerBody').replaceChildren(...body);
+  $('drawer').hidden = false;
+}
+
+function openRemote(id) {
+  openId = id;
+  const rec = remote.get(id);
+  const r = row(id, rec.a, true);
+  $('drawerBody').replaceChildren(
+    h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, r.name), pill('other device', 'remote'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')),
+    h('div', { class: 'kv', style: 'margin-top:12px' },
+      h('div', { class: 'k' }, 'Email'), h('div', { class: 'v' }, r.email),
+      h('div', { class: 'k' }, 'Created'), h('div', { class: 'v' }, dateTime(r.created)),
+      h('div', { class: 'k' }, 'Last synced'), h('div', { class: 'v' }, dateTime(rec.a.updated)),
+      h('div', { class: 'k' }, 'Tokens'), h('div', { class: 'v' }, h('b', {}, num(r.tokens)), h('span', { class: 'muted' }, ` · ${num(r.earned)} earned · ${num(r.spent)} spent`)),
+      h('div', { class: 'k' }, 'Password'), h('div', { class: 'v' }, 'Set (stays on the player\'s device)'),
+      h('div', { class: 'k' }, 'Time played'), h('div', { class: 'v' }, dur(r.time)),
+      h('div', { class: 'k' }, 'Stick'), h('div', { class: 'v' }, stickBar(stickById(r.stick)), ' ', stickById(r.stick).name)),
+    h('h3', {}, 'Career'),
+    h('div', { class: 'tiles' }, tile('GP', r.games, `${r.wins}-${r.losses}`), tile('Points', r.points, `${r.goals} G · ${r.assists} A`), tile('Shots', r.shots, r.shots ? pct(r.shPct) : ''), tile('Saves', r.saves), tile('Hits', r.hits)),
+    h('h3', {}, 'Drills'),
+    h('table', { class: 'mini' }, h('tbody', {}, DRILLS.map((d, i) => h('tr', {}, h('td', {}, medal(r.drillData[i].medal), d.name), h('td', { class: 'n' }, r.drillData[i].best ? num(r.drillData[i].best) : '—'), h('td', { class: 'n muted' }, `${r.drillData[i].plays}×`))))),
+    h('h3', {}, `Sticks owned (${r.owned})`),
+    h('div', { class: 'row' }, r.a.owned.map((sid) => h('span', { class: 'pill', style: 'display:inline-flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0' }, stickBar(stickById(sid)), stickById(sid).name))),
+    h('p', { class: 'muted', style: 'margin-top:18px' }, 'This account is saved on another device, so it is view-only here. It updates on its own whenever its player plays.'),
+    h('div', { class: 'row' }, h('span', { class: 'spacer' }), h('button', { class: 'btn danger', onclick: () => {
+      if (!confirm(`Remove ${r.name} from this list? It comes back if they play again.`)) return;
+      unsyncAccount({ syncId: rec.syncId });
+      remote.delete(id);
+      saveRemote();
+      closeDrawer();
+      render();
+      toast('Removed from the list');
+    } }, 'Remove from list')));
   $('drawer').hidden = false;
 }
 
@@ -615,89 +712,60 @@ function wipeAll() {
   const n = Object.keys(loadDb()).filter((k) => k !== GUEST_ID).length;
   const typed = prompt(`This deletes all ${n} accounts and the Guest progress in this browser. Type DELETE to confirm.`);
   if (typed !== 'DELETE') return;
+  Object.values(loadDb()).forEach((a) => unsyncAccount(a));
   ls.del(ACCOUNTS_KEY);
   ls.del(CURRENT_KEY);
   render();
   toast('All accounts deleted');
 }
 
-// ------------------------------------------------------------------ admin PIN
-function loadAdmin() {
-  try {
-    return JSON.parse(ls.get(ADMIN_KEY) || 'null');
-  } catch {
-    return null;
-  }
-}
-async function setPin(pin) {
-  const salt = makeSalt();
-  ls.set(ADMIN_KEY, JSON.stringify({ salt, hash: await hashPassword(pin, salt), set: Date.now() }));
-}
-function unlock() {
+// ------------------------------------------------------------------ admin key
+// The admin key unlocks this page and the sealed accounts from other devices.
+async function unlockWith(key, remember) {
+  privKey = key;
+  if (remember) ls.set(KEY_STORE, JSON.stringify(await exportKey(key)));
   try {
     sessionStorage.setItem(SESSION_KEY, '1');
   } catch {}
   $('lock').hidden = true;
   $('app').hidden = false;
   render();
+  startLive();
 }
 function lock() {
+  ls.del(KEY_STORE);
   try {
     sessionStorage.removeItem(SESSION_KEY);
   } catch {}
+  privKey = null;
   closeDrawer();
   showLock();
 }
 function showLock() {
-  const admin = loadAdmin();
-  const setup = !admin;
   $('app').hidden = true;
   $('lock').hidden = false;
-  $('lockTitle').textContent = setup ? 'Create an admin PIN' : 'Admin sign in';
-  $('lockMsg').textContent = setup ? 'Pick a PIN (4+ characters) to protect this page in this browser.' : 'Enter the admin PIN.';
-  $('pin2').hidden = !setup;
-  $('lockBtn').textContent = setup ? 'Create PIN' : 'Unlock';
+  $('lockTitle').textContent = 'Admin sign in';
+  $('lockMsg').textContent = canSeal() ? 'Enter your admin key.' : 'Open this page over https (e.g. your GitHub Pages site) to sign in.';
   $('lockErr').textContent = '';
-  $('pin').value = $('pin2').value = '';
+  $('pin').value = '';
   $('pin').focus();
 }
 $('lockForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const pin = $('pin').value;
-  const admin = loadAdmin();
-  if (!admin) {
-    if (pin.length < 4) return ($('lockErr').textContent = 'Use at least 4 characters.');
-    if (pin !== $('pin2').value) return ($('lockErr').textContent = 'The PINs do not match.');
-    await setPin(pin);
-    return unlock();
-  }
-  if ((await hashPassword(pin, admin.salt)) !== admin.hash) {
+  if (!canSeal()) return;
+  $('lockBtn').disabled = true;
+  $('lockErr').textContent = '';
+  try {
+    const key = await unwrapAdminKey($('pin').value, ADMIN_KEY_WRAPPED);
+    await unlockWith(key, $('remember').checked);
+  } catch {
     $('pin').value = '';
-    return ($('lockErr').textContent = 'Wrong PIN.');
+    $('lockErr').textContent = 'That admin key is not right.';
+  } finally {
+    $('lockBtn').disabled = false;
   }
-  unlock();
 });
 $('lockNow').addEventListener('click', lock);
-
-function changePinForm() {
-  const cur = h('input', { type: 'password', placeholder: 'Current PIN' });
-  const p1 = h('input', { type: 'password', placeholder: 'New PIN (4+ characters)', autocomplete: 'new-password' });
-  const p2 = h('input', { type: 'password', placeholder: 'Repeat new PIN', autocomplete: 'new-password' });
-  const err = h('p', { class: 'err' });
-  const form = h('form', { class: 'actions', onsubmit: async (e) => {
-    e.preventDefault();
-    const admin = loadAdmin();
-    if (admin && (await hashPassword(cur.value, admin.salt)) !== admin.hash) return (err.textContent = 'The current PIN is wrong.');
-    if (p1.value.length < 4) return (err.textContent = 'Use at least 4 characters.');
-    if (p1.value !== p2.value) return (err.textContent = 'The new PINs do not match.');
-    await setPin(p1.value);
-    closeDrawer();
-    toast('Admin PIN changed');
-  } }, cur, p1, p2, h('button', { class: 'btn primary', type: 'submit' }, 'Change PIN'), err);
-  $('drawerBody').replaceChildren(h('div', { class: 'row' }, h('h2', { style: 'margin:0' }, 'Admin PIN'), h('span', { class: 'spacer' }), h('button', { class: 'btn ghost sm', onclick: closeDrawer }, '✕')), form);
-  $('drawer').hidden = false;
-  cur.focus();
-}
 
 // live: the game in another tab saved progress
 addEventListener('storage', (e) => {
@@ -706,9 +774,12 @@ addEventListener('storage', (e) => {
   if (openId && !$('drawer').hidden) openAccount(openId);
 });
 
-let unlocked = false;
-try {
-  unlocked = sessionStorage.getItem(SESSION_KEY) === '1' && !!loadAdmin();
-} catch {}
-if (unlocked) unlock();
-else showLock();
+(async () => {
+  let key = null;
+  try {
+    const jwk = JSON.parse(ls.get(KEY_STORE) || 'null');
+    if (jwk && canSeal()) key = await importKey(jwk);
+  } catch {}
+  if (key) unlockWith(key, false);
+  else showLock();
+})();

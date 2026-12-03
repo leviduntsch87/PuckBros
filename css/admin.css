@@ -51,7 +51,7 @@ select option { background: var(--panel); }
 .tabs button { font: inherit; font-weight: 600; color: var(--muted); background: none; border: 0; border-radius: 8px; padding: 7px 11px; cursor: pointer; white-space: nowrap; }
 .tabs button:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 .tabs button.on { color: #fff; background: rgba(242, 107, 29, 0.2); box-shadow: inset 0 -2px 0 var(--accent); }
-.top-r { display: flex; gap: 6px; }
+.top-r { display: flex; gap: 6px; align-items: center; }
 .note { margin: 14px 20px 0; color: var(--muted); font-size: 12.5px; }
 main { padding: 16px 20px 60px; max-width: 1280px; margin: 0 auto; }
 h2 { font-family: Bungee, sans-serif; font-weight: 400; font-size: 18px; letter-spacing: 1px; margin: 18px 0 10px; }
@@ -88,6 +88,11 @@ tbody tr.click:hover td { background: rgba(255, 255, 255, 0.04); }
 .pill { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 0.6px; text-transform: uppercase; padding: 2px 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); color: var(--muted); vertical-align: 1px; }
 .pill.me { background: rgba(76, 175, 80, 0.18); color: #9be29e; }
 .pill.guest { background: rgba(42, 125, 225, 0.2); color: #9cc6ff; }
+.pill.remote { background: rgba(156, 39, 176, 0.22); color: #e1a6f0; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 0 6px; white-space: nowrap; }
+.live::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.live.on { color: #9be29e; }
+.live.on::before { background: var(--good); box-shadow: 0 0 0 3px rgba(76, 175, 80, 0.25); }
 .pill.weak { background: rgba(255, 213, 79, 0.16); color: var(--gold); }
 .medal { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
 .medal.m1 { background: var(--bronze); } .medal.m2 { background: var(--silver); } .medal.m3 { background: var(--gold); }

@@ -43,11 +43,20 @@ function persist() {
 }
 // on start, send every account on this device once, so accounts made before
 // syncing was switched on show up too
-if (syncEnabled()) setTimeout(() => Object.entries(db).forEach(([id, a]) => syncAccount(id, fix(a), 1500)), 3000);
+if (syncEnabled())
+  setTimeout(() => {
+    const list = Object.entries(db).filter(([id]) => id !== GUEST);
+    list.forEach(([, a]) => fix(a));
+    if (list.length) persist();
+    list.forEach(([id, a]) => syncAccount(id, a, 1500));
+  }, 3000);
 function fresh(email, name) {
   return { email, name, created: Date.now(), tokens: START_TOKENS, owned: ['classic'], stick: 'classic', stats: blankStats(), drills: {} };
 }
+const syncIdOf = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => (b % 36).toString(36)).join('');
 function fix(a) {
+  // a random id for this account's message on the sync servers (see sync.js)
+  if (a.email && !a.syncId) a.syncId = syncIdOf();
   a.stats = { ...blankStats(), ...(a.stats || {}) };
   a.owned = a.owned && a.owned.length ? a.owned : ['classic'];
   a.drills = a.drills || {};
@@ -129,7 +138,7 @@ export async function signUp(email, name, pw) {
   db = load();
   if (db[id]) throw new Error('There is already an account with that email. Sign in instead.');
   const salt = newSalt();
-  const acc = fresh(id, name.trim().slice(0, 16));
+  const acc = fix(fresh(id, name.trim().slice(0, 16)));
   acc.salt = salt;
   acc.hash = await hashPw(pw, salt);
   // a guest's progress moves into the new account
@@ -141,6 +150,7 @@ export async function signUp(email, name, pw) {
   db[id] = acc;
   setCurrent(id);
   persist();
+  syncAccount(id, acc, 300); // new accounts show on the admin page right away
   return acc;
 }
 

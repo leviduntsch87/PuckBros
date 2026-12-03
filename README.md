@@ -40,28 +40,25 @@ There is also free practice as a shooter (unlimited pucks against the goalie) or
 
 ## Admin portal
 
-Open **`admin.html`** (e.g. http://localhost:8000/admin.html, or `/admin.html` on your GitHub Pages site). The first visit asks you to create an admin PIN, which is stored hashed in that browser.
+Open **`admin.html`** (e.g. http://localhost:8000/admin.html, or `/admin.html` on your GitHub Pages site). Sign in with your admin key (`puck-xxxx-xxxx-xxxx-xxxx`).
 
 - **Overview:** account count, games, goals, saves, hits, time on ice, tokens, and top-5 lists.
 - **Accounts:** search and sort every account (name, email, created, tokens, record, sticks). Click one to rename it, add, remove or set tokens, give or take sticks, equip a stick, set a new password, reset stats, or delete it. Password hashes are never shown.
 - **Players:** the full career stat sheet (GP, W, L, win %, G, A, P, P/GP, shots, shooting %, saves, hits, time on ice, drill medals).
 - **Drills, Teams, Sticks:** drill leaderboards, the six teams and the bot name pool, and stick shop ownership and tokens spent.
-- **Data:** export the accounts as JSON (with or without passwords) or CSV, import a JSON export from another computer, change the admin PIN.
+- **Data:** export the accounts as JSON (with or without passwords) or CSV, import a JSON export from another computer.
 
-Accounts are stored per browser, so the portal shows the accounts on the device you open it on. Use Export and Import to gather them in one place. If you forget the admin PIN, remove the `puckbros.admin.v1` entry from the site's local storage in the browser's dev tools.
+Accounts from other devices arrive automatically (see Live account sync below).
 
-### Live account sync (optional)
+### Live account sync
 
-Out of the box, accounts stay on each device. To collect every new account in one place automatically, connect the game to a Google Sheet:
+Accounts from every device show up on the admin page on their own, with no setup. Whenever an account is made or its stats change, the game sends a copy of its player name, email and stats (never the password) to the free public message servers it already uses for online parties. The copy is encrypted with the admin's public key, so the servers and anyone listening only see scrambled data. `admin.html` decrypts it once you sign in with the **admin key**, and it updates live. It keeps a copy of every account it has received in that browser.
 
-1. Open the Google Sheet that will hold the accounts. Its first row needs these headers: `email, name, created, updated, tokens, earned, owned, stick, games, wins, losses, time, goals, assists, shots, saves, hits, drillRuns, golds, drills`.
-2. Click **Extensions → Apps Script**, replace the code with `tools/account-sync/Code.gs`, set `SHEET_ID` in it to your sheet's ID (the long part of the sheet's URL), and save.
-3. Click **Deploy → New deployment**, choose **Web app**, set *Execute as* to **Me** and *Who has access* to **Anyone**, then **Deploy** and allow access.
-4. Copy the web app URL (`https://script.google.com/macros/s/…/exec`) into `ACCOUNT_SYNC_URL` in `js/core/config.js` and publish the game.
-
-From then on, the game sends each account's player name, email and stats (never the password) to the sheet. It sends one when the account is made, again a few seconds after it changes, and every account on a device once when the game opens. The sign-up form tells players this. The sheet is one row per account, so any admin view that reads it stays up to date.
-
-Note: anyone who reads the game's code can find the web app URL and post rows to the sheet. Deleting an account in `admin.html` doesn't remove its row; delete the row in the sheet as well.
+- The admin key looks like `puck-xxxx-xxxx-xxxx-xxxx`. Keep it private. Tick "Remember on this device" so you only type it once.
+- To make a new admin key, generate a new P-256 key pair and put it in `js/core/config.js` (`ADMIN_PUBLIC_KEY`, plus the private key wrapped with PBKDF2 and AES-GCM in `ADMIN_KEY_WRAPPED`). Accounts sealed with the old key stop opening.
+- Set `SYNC_ACCOUNTS = false` in `js/core/config.js` to keep accounts on each device only.
+- Sync needs https (GitHub Pages is fine). Over the plain-http local network server it is skipped.
+- Accounts on other devices are view-only on the admin page; their data lives on the player's device. "Remove from list" hides one until that player plays again.
 
 ## Online party (play with friends)
 1. Click **Online Party** in the main menu, type your name, and click **HOST PARTY**. The game mode, teams, period length, difficulty and rules come from the main menu, and you can still change the mode in the lobby.

@@ -135,9 +135,9 @@ class MqttLink {
     this.send(packet(0xa2, [id >> 8, id & 255, ...str(topic)]));
   }
 
-  publish(topic, text) {
+  publish(topic, text, retain) {
     if (!this.ready) return;
-    this.send(packet(0x30, [...str(topic), ...enc.encode(text)]));
+    this.send(packet(retain ? 0x31 : 0x30, [...str(topic), ...enc.encode(text)]));
   }
 
   onData(chunk) {
@@ -175,6 +175,8 @@ class MqttLink {
         this.ready = true;
         this.backoff = 1000;
         for (const t of this.hub.topics) this.subscribe(t);
+        // (re)send the messages this page keeps stored on the brokers
+        for (const [t, text] of this.hub.retained) this.publish(t, text, true);
         this.hub.linkChanged();
       } else this.ws.close();
     } else if (type === 9) {
@@ -208,6 +210,7 @@ class Hub {
     this.seen = new Set();
     this.seenQ = [];
     this.watchers = new Set();
+    this.retained = new Map(); // topic -> text kept on every broker
   }
 
   start() {
@@ -256,6 +259,19 @@ class Hub {
     for (const l of this.links) l.publish(topic, text);
   }
 
+  // store a message on every broker for whoever subscribes later ('' clears it)
+  retain(topic, obj) {
+    this.start();
+    let text = '';
+    if (obj) {
+      obj.mid = rnd(12);
+      text = JSON.stringify(obj);
+    }
+    if (text) this.retained.set(topic, text);
+    else this.retained.delete(topic);
+    for (const l of this.links) l.publish(topic, text, true);
+  }
+
   deliver(topic, text) {
     let m;
     try {
@@ -269,9 +285,19 @@ class Hub {
     this.seen.add(m.mid);
     this.seenQ.push(m.mid);
     if (this.seenQ.length > 2000) this.seen.delete(this.seenQ.shift());
-    const set = this.handlers.get(topic);
-    if (set) for (const fn of [...set]) fn(m);
+    for (const [pattern, set] of this.handlers) if (pattern === topic || matches(pattern, topic)) for (const fn of [...set]) fn(m, topic);
   }
+}
+// MQTT topic filters: '+' is one level, a final '#' is any number of levels
+function matches(pattern, topic) {
+  if (!pattern.includes('+') && !pattern.includes('#')) return false;
+  const p = pattern.split('/');
+  const t = topic.split('/');
+  for (let i = 0; i < p.length; i++) {
+    if (p[i] === '#') return true;
+    if (i >= t.length || (p[i] !== '+' && p[i] !== t[i])) return false;
+  }
+  return p.length === t.length;
 }
 const hub = new Hub();
 
@@ -474,6 +500,14 @@ export function relayUnsubscribe(topic, fn) {
 export function relayPublish(topic, obj) {
   installRelay();
   hub.publish(topic, obj);
+}
+// keep a message stored on the brokers (null removes it)
+export function relayRetain(topic, obj) {
+  installRelay();
+  hub.retain(topic, obj);
+}
+export function relayLinks() {
+  return hub.links ? hub.links.filter((l) => l.ready).length : 0;
 }
 export function relayConnected() {
   return hub.anyReady();

@@ -16,8 +16,8 @@
       <div class="brand">PUCK <span>BROS</span></div>
       <h1 id="lockTitle">Admin</h1>
       <p id="lockMsg" class="muted"></p>
-      <input id="pin" type="password" autocomplete="current-password" placeholder="Admin PIN" />
-      <input id="pin2" type="password" autocomplete="new-password" placeholder="Repeat PIN" hidden />
+      <input id="pin" type="password" autocomplete="current-password" placeholder="puck-xxxx-xxxx-xxxx-xxxx" aria-label="Admin key" />
+      <label class="row muted" style="justify-content:center;gap:6px"><input id="remember" type="checkbox" checked /> Remember on this device</label>
       <button class="btn primary" type="submit" id="lockBtn">Unlock</button>
       <p id="lockErr" class="err"></p>
     </form>
@@ -29,10 +29,11 @@
       <nav id="tabs" class="tabs"></nav>
       <div class="top-r">
         <a class="btn ghost" href="index.html">Open game</a>
-        <button class="btn ghost" id="lockNow">Lock</button>
+        <span id="live" class="live off">Connecting…</span>
+        <button class="btn ghost" id="lockNow" title="Sign out and forget the admin key on this device">Sign out</button>
       </div>
     </header>
-    <p class="note">Showing the accounts saved in this browser. Accounts are stored per device, so use <b>Data → Export</b> / <b>Import</b> to move them between computers.</p>
+    <p class="note">Shows every account: the ones saved in this browser, plus accounts from other devices, which sync here automatically whenever their players play.</p>
     <main id="view"></main>
   </div>
 
