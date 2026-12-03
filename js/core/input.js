@@ -1,6 +1,10 @@
 // Keyboard + gamepad input, normalised into one per-frame snapshot.
+// Keyboard keys come from the player's (rebindable) layout in keys.js.
 
-const GAME_KEYS = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight', 'Tab']);
+import { keysFor, boundKeys, onBindsChange } from './keys.js';
+
+let GAME_KEYS = boundKeys();
+onBindsChange(() => (GAME_KEYS = boundKeys()));
 
 export class Input {
   constructor() {
@@ -9,7 +13,8 @@ export class Input {
     this.padPrev = [];
     window.addEventListener('keydown', (e) => {
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
-      if (GAME_KEYS.has(e.code)) e.preventDefault();
+      if (this.capture) return; // the settings screen is listening for a new key
+      if (GAME_KEYS.has(e.code) && e.code !== 'Escape' && (this.active ? this.active() : true)) e.preventDefault();
       if (!this.down.has(e.code)) this.pressed.add(e.code);
       this.down.add(e.code);
     });
@@ -19,6 +24,12 @@ export class Input {
     window.addEventListener('blur', () => this.down.clear());
   }
 
+  act(id) {
+    return this.key(...keysFor(id));
+  }
+  tap(id) {
+    return this.hit(...keysFor(id));
+  }
   key(...codes) {
     return codes.some((c) => this.down.has(c));
   }
@@ -29,10 +40,10 @@ export class Input {
   poll() {
     let fwd = 0;
     let right = 0;
-    if (this.key('KeyW', 'ArrowUp')) fwd += 1;
-    if (this.key('KeyS', 'ArrowDown')) fwd -= 1;
-    if (this.key('KeyD', 'ArrowRight')) right += 1;
-    if (this.key('KeyA', 'ArrowLeft')) right -= 1;
+    if (this.act('up')) fwd += 1;
+    if (this.act('down')) fwd -= 1;
+    if (this.act('right')) right += 1;
+    if (this.act('left')) right -= 1;
     const l = Math.hypot(fwd, right);
     if (l > 1) {
       fwd /= l;
@@ -41,18 +52,18 @@ export class Input {
     const s = {
       fwd,
       right,
-      sprint: this.key('ShiftLeft', 'ShiftRight'),
-      back: this.key('KeyX'),
-      stop: this.key('KeyQ'),
-      shoot: this.key('Space', 'KeyJ'),
-      shootPressed: this.hit('Space', 'KeyJ'),
-      passPressed: this.hit('KeyF', 'KeyK'),
-      stopPressed: this.hit('KeyQ'),
-      switchPressed: this.hit('KeyE', 'Tab'),
-      goaliePressed: this.hit('KeyG'),
-      cyclePressed: this.hit('KeyR'),
-      cameraPressed: this.hit('KeyC'),
-      pausePressed: this.hit('KeyP', 'Escape'),
+      sprint: this.act('sprint'),
+      back: this.act('back'),
+      stop: this.act('stop'),
+      shoot: this.act('shoot'),
+      shootPressed: this.tap('shoot'),
+      passPressed: this.tap('pass'),
+      stopPressed: this.tap('stop'),
+      switchPressed: this.tap('switch'),
+      goaliePressed: this.tap('goalie'),
+      cyclePressed: this.tap('cycle'),
+      cameraPressed: this.tap('camera'),
+      pausePressed: this.tap('pause'),
       anyPressed: this.pressed.size > 0,
     };
 

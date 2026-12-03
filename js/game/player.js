@@ -536,6 +536,9 @@ export class Skater {
     this.passCD = 0.3;
     this.anim.follow = 0.6;
     game.events.push({ type: 'pass', from: this, to: target });
+    // you go with the puck: control jumps to the teammate you passed to
+    const h = this.controlledBy;
+    if (h && target && !target.controlledBy && game.settings.followPass !== false && !game.training && !game.state.startsWith('so_')) game.setControlFor(h, target);
   }
 }
 

@@ -61,7 +61,7 @@ Accounts from every device show up on the admin page on their own, with no setup
 - Accounts on other devices are view-only on the admin page; their data lives on the player's device. "Remove from list" hides one until that player plays again.
 
 ## Online party (play with friends)
-1. Click **Online Party** in the main menu, type your name, and click **HOST PARTY**. The game mode, teams, period length, difficulty and rules come from the main menu, and you can still change the mode in the lobby.
+1. Click **PLAY**, then **Online Party**, type your name, and click **HOST PARTY**. The game mode, teams, period length, difficulty and rules come from the Quick Game setup screen, and you can still change the mode in the lobby.
 2. Click **Copy invite link** and send it to your friends, or just tell them the 5-letter party code. They open the link (or click **Online Party** and type the code) and press **JOIN**.
 3. In the lobby, everyone picks their team and position. Friends can play on the same team or against each other.
 4. The host clicks **START GAME**. **Bots play every empty spot**, goalies included.
@@ -92,7 +92,7 @@ Keep the server window open while you play. If your computer asks whether to all
 - Three periods, and the teams switch ends each period. A tie goes to sudden-death **overtime**, then a **shootout**.
 - **Face-offs** happen at center ice and at the nearest dot after a stoppage. Time the draw (press Space or F as the puck drops) to win it more often.
 - **Offside**, **icing** (not called on a team that is shorthanded), and pucks over the glass.
-- Offside, icing, penalties and auto-switch are **off by default**. Turn them on in the main menu.
+- Offside, icing and penalties are **off by default**. Turn them on in the Quick Game setup screen. Auto-switch to the puck carrier is off by default too; turn it on in Settings → Gameplay.
 - After every goal there's a **replay**, slowing down near the goal. Press Space or click to skip it.
 - A goalie who freezes the puck stops play.
 - **Penalties** (2-minute minors, scaled to the period length): tripping, hooking, boarding, charging, interference, goaltender interference, and delay of game.
@@ -115,15 +115,15 @@ Keep the server window open while you play. If your computer asks whether to all
 | X (hold) | Skate backwards |
 | Q | Hockey stop |
 | Space | Shoot. Tap for a wrist shot, hold for a slapshot. While you hold it, a gold target appears on the net and on a mini net by the power bar: W/S move it up and down, A/D move it left and right, then let go to shoot there. Without the puck: body check. Also skips a goal replay. |
-| F | Pass toward the teammate you point at. Without the puck: poke check. |
-| E / Tab | Switch to the teammate nearest the puck (white ring) |
-| R | Cycle through every teammate, goalie included; a bot takes over the one you leave |
-| G | Control your goalie: he stays square to the puck and moves on an arc in front of the net (left/right = post to post, up/down = step out or back in). Space = butterfly, F = pass, Q = freeze the puck |
+| F | Pass toward the teammate you point at; you take control of whoever you pass to (turn this off in Settings → Gameplay). Without the puck: poke check. |
+| E / Tab | Switch to the skater nearest the puck (white ring) |
+| R | Cycle through your skaters (never the goalie); a bot takes over the one you leave |
+| G | Play goalie / back to skater (its own key, so switching never drops you in net). As goalie: he stays square to the puck and moves on an arc in front of the net (left/right = post to post, up/down = step out or back in). Space = butterfly, F = pass, Q = freeze the puck |
 | C | Camera: broadcast, behind the play, or overhead |
 | P / Esc | Pause |
 | M | Mute |
 
-Gamepads are supported too.
+Every key can be changed in **Settings → Controls** (two keys per action, reset to defaults any time). Your layout is saved in the browser. Gamepads are supported too.
 
 ## Players and animation (Blender pipeline)
 The skater and goalie are built in Blender by a Python script, `tools/blender/build_players.py`, and exported to `assets/models/skater.glb` and `goalie.glb`. Each model has:

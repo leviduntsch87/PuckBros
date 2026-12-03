@@ -270,14 +270,12 @@ export class Game {
     return best;
   }
 
-  // R: step through every teammate in turn (goalie last); a bot takes over whoever you leave
+  // R: step through every skater in turn (the goalie has its own key); a bot takes over whoever you leave
   cyclePlayer(h = this.local) {
     if (!h || this.state.startsWith('so_') || this.training) return;
     const cur = h.entity;
     if (cur && !cur.isGoalie && cur.hasPuck()) return;
     const list = this.skaters.filter((s) => s.team === h.team && s.canPlay()).sort((p, q) => ROLE_ORDER[p.role] - ROLE_ORDER[q.role]);
-    const g = this.goalies[h.team];
-    if (g.active) list.push(g);
     const i = list.indexOf(cur);
     for (let k = 1; k <= list.length; k++) {
       const next = list[(i + k) % list.length];

@@ -3,6 +3,7 @@ import { RINK, GOAL, TEAMS, clamp } from './core/constants.js';
 import { buildRink, roundedRectPoints } from './render/rink.js';
 import { Game } from './game/game.js';
 import { Input } from './core/input.js';
+import { ACTIONS, keysFor, keyLabel, keyName, setBind, clearBind, resetBinds, allBinds, onBindsChange } from './core/keys.js';
 import { Audio } from './core/audio.js';
 import { Party, Directory, detectLan, lanInfo, warmUp } from './net/net.js';
 import * as profile from './core/profile.js';
@@ -449,21 +450,10 @@ document.querySelectorAll('.seg[data-key]').forEach((seg) => {
 renderPositions();
 renderTeams();
 
-let helpReturn = 'menu';
-$('helpBtn').onclick = () => {
-  helpReturn = 'menu';
-  $('menu').classList.add('hidden');
-  $('help').classList.remove('hidden');
-};
-$('pauseHelpBtn').onclick = () => {
-  helpReturn = 'pause';
-  $('pause').classList.add('hidden');
-  $('help').classList.remove('hidden');
-};
-$('helpClose').onclick = () => {
-  $('help').classList.add('hidden');
-  $(helpReturn).classList.remove('hidden');
-};
+$('helpBtn').onclick = () => openPanel('help');
+$('pauseHelpBtn').onclick = () => openPanel('help', 'pause');
+$('pauseSetBtn').onclick = () => openPanel('settings', 'pause');
+$('helpClose').onclick = () => goBack();
 
 // ------------------------------------------------------------------ messages / overlays
 let msgTimer = 0;
@@ -590,13 +580,14 @@ function startGame(extra = {}) {
     icing: $('rIcing').checked,
     penalties: $('rPenalties').checked,
     autoSwitch: $('rAutoSwitch').checked,
+    followPass: $('sFollowPass').checked,
     ...extra,
   };
   s.humans = [{ id: 'local', name: profile.current().name, team: 0, pos: s.position, stick: profile.myStick() }];
   if (s.mode === 'training') s.autoSwitch = false;
   game = new Game(scene, s, hooks);
   recorded = false;
-  for (const id of ['menu', 'train', 'shop', 'boards', 'account']) $(id).classList.add('hidden');
+  hideScreens();
   $('summary').classList.add('hidden');
   $('hud').classList.remove('hidden');
   game.start();
@@ -614,8 +605,7 @@ function quitToMenu() {
   $('pause').classList.add('hidden');
   $('summary').classList.add('hidden');
   $('hud').classList.add('hidden');
-  if (wasTraining) openPanel('train');
-  else $('menu').classList.remove('hidden');
+  openPanel(wasTraining ? 'train' : 'menu', null);
 }
 $('startBtn').onclick = () => startGame();
 
@@ -630,18 +620,188 @@ function recordResult(g, result) {
   return profile.recordGame({ goals: st.g, assists: st.a, shots: st.sog, saves: Math.max(0, (st.sa || 0) - (st.ga || 0)), hits: st.hits, result });
 }
 
-function openPanel(id) {
-  for (const o of ['menu', 'train', 'shop', 'boards', 'account']) $(o).classList.toggle('hidden', o !== id);
+// ---- screens: title → play hub → (quick game | party | training | shop | boards); settings/help/account open from anywhere
+const SCREENS = ['title', 'play', 'menu', 'party', 'train', 'shop', 'boards', 'account', 'settings', 'help'];
+const PARENT = { title: null, play: 'title', menu: 'play', party: 'play', train: 'play', shop: 'play', boards: 'play' };
+const backTo = {};
+let screen = 'title';
+function hideScreens() {
+  for (const o of SCREENS) $(o).classList.add('hidden');
+  screen = null;
+}
+// `from` is where Back returns to (defaults to the screen we're leaving; null = use the normal parent)
+function openPanel(id, from = screen) {
+  if (from === 'pause') $('pause').classList.add('hidden');
+  if (from !== null && from !== id) backTo[id] = from;
+  else if (from === null) delete backTo[id];
+  for (const o of SCREENS) $(o).classList.toggle('hidden', o !== id);
+  screen = id;
   if (id === 'train') renderTraining();
   if (id === 'shop') renderShop();
   if (id === 'boards') renderBoards();
   if (id === 'account') renderAccount();
+  if (id === 'settings') renderSettings();
+  if (id === 'help') renderHelpKeys();
 }
-document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => openPanel('menu')));
+function goBack() {
+  const cur = screen;
+  if (!cur) return;
+  stopCapture();
+  input.pressed.clear(); // the Esc that got us here mustn't also toggle pause
+  // the hub screens always step back up the tree; account/settings/help go back to wherever they were opened from
+  const to = cur in PARENT ? PARENT[cur] : backTo[cur] || 'title';
+  if (cur === 'party') return $('pBackBtn').click();
+  if (!to) return;
+  if (to === 'pause') {
+    hideScreens();
+    $('pause').classList.remove('hidden');
+    return;
+  }
+  openPanel(to, null);
+}
+document.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => goBack()));
+$('playBtn').onclick = () => {
+  audio.init();
+  openPanel('play');
+};
+$('quickBtn').onclick = () => {
+  if (settings.mode === 'shootout' || settings.mode === 'training') document.querySelector('.seg[data-key="mode"] button[data-v="3v3"]').click();
+  openPanel('menu');
+};
+$('soBtn').onclick = () => {
+  document.querySelector('.seg[data-key="mode"] button[data-v="shootout"]').click();
+  openPanel('menu');
+};
 $('trainBtn').onclick = () => openPanel('train');
 $('shopBtn').onclick = () => openPanel('shop');
 $('boardsBtn').onclick = () => openPanel('boards');
+$('settingsBtn').onclick = () => openPanel('settings');
 $('acctChip').onclick = () => openPanel('account');
+// Esc steps back through the menus (in a game, the pause key still pauses)
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'Escape' || capturing || !screen || screen === 'title') return;
+  if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
+  e.preventDefault();
+  goBack();
+});
+
+// ---- settings: keybinds + gameplay preferences
+const PREFS_KEY = 'puckbros.prefs.v1';
+const prefs = (() => {
+  const d = { followPass: true, autoSwitch: false, muted: false };
+  try {
+    return { ...d, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+  } catch {
+    return d;
+  }
+})();
+function savePrefs() {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+  } catch {}
+}
+$('sFollowPass').checked = prefs.followPass;
+$('rAutoSwitch').checked = prefs.autoSwitch;
+$('sMute').checked = prefs.muted;
+$('sFollowPass').onchange = (e) => {
+  prefs.followPass = e.target.checked;
+  savePrefs();
+  if (game && !game.replica) game.settings.followPass = prefs.followPass;
+};
+$('rAutoSwitch').onchange = (e) => {
+  prefs.autoSwitch = e.target.checked;
+  savePrefs();
+  if (game && !game.replica && !game.training) game.settings.autoSwitch = prefs.autoSwitch;
+};
+$('sMute').onchange = (e) => setMuted(e.target.checked);
+
+document.querySelectorAll('#setTabs button').forEach((b) => {
+  b.onclick = () => {
+    stopCapture();
+    document.querySelectorAll('#setTabs button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('#settings .tabpane').forEach((p) => p.classList.toggle('hidden', p.dataset.pane !== b.dataset.v));
+  };
+});
+
+let capturing = null; // { id, slot, btn }
+function stopCapture() {
+  if (!capturing) return;
+  capturing = null;
+  input.capture = false;
+  renderBinds();
+}
+function renderBinds() {
+  const list = $('bindList');
+  list.innerHTML = '';
+  const binds = allBinds();
+  let group = '';
+  for (const a of ACTIONS) {
+    if (a.group !== group) {
+      group = a.group;
+      const h = document.createElement('h3');
+      h.textContent = group;
+      list.appendChild(h);
+    }
+    const row = document.createElement('div');
+    row.className = 'bind-row';
+    const name = document.createElement('span');
+    name.textContent = a.label;
+    row.appendChild(name);
+    for (let slot = 0; slot < 2; slot++) {
+      const b = document.createElement('button');
+      const listening = capturing && capturing.id === a.id && capturing.slot === slot;
+      b.className = 'key-btn' + (listening ? ' listening' : '') + (binds[a.id][slot] ? '' : ' empty');
+      b.textContent = listening ? 'Press a key…' : binds[a.id][slot] ? keyName(binds[a.id][slot]) : '+ add';
+      b.title = slot ? 'Alternate key' : 'Main key';
+      b.onclick = () => {
+        capturing = { id: a.id, slot };
+        input.capture = true;
+        renderBinds();
+      };
+      row.appendChild(b);
+    }
+    list.appendChild(row);
+  }
+}
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (!capturing) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const { id, slot } = capturing;
+    if (e.code === 'Escape') return stopCapture();
+    if (e.code === 'Backspace' || e.code === 'Delete') clearBind(id, slot);
+    else setBind(id, slot, e.code);
+    capturing = null;
+    // let the key go before the game can see it
+    setTimeout(() => (input.capture = false), 0);
+    renderBinds();
+  },
+  true
+);
+$('bindReset').onclick = () => {
+  stopCapture();
+  resetBinds();
+};
+function renderSettings() {
+  renderBinds();
+  $('sMute').checked = muted;
+}
+function renderHelpKeys() {
+  document.querySelectorAll('kbd[data-k]').forEach((k) => (k.textContent = keyLabel(k.dataset.k)));
+}
+function renderHint() {
+  const L = (id) => keysFor(id).map(keyName)[0] || '—';
+  const move = ['up', 'left', 'down', 'right'].map(L).join('');
+  $('hint').textContent = `${move} skate · ${L('sprint')} sprint · ${L('back')} backwards · ${L('shoot')} shoot/check · ${L('pass')} pass/poke · ${L('switch')} switch · ${L('cycle')} cycle · ${L('goalie')} goalie · ${L('camera')} camera · ${L('pause')} pause`;
+}
+onBindsChange(() => {
+  renderHint();
+  renderHelpKeys();
+  if (screen === 'settings') renderBinds();
+});
+renderHint();
 
 function refreshAccount() {
   const a = profile.current();
@@ -863,11 +1023,17 @@ function togglePause(v) {
   $('quitBtn').textContent = party && party.active ? 'Leave party' : 'Quit to menu';
 }
 let muted = false;
+function setMuted(v) {
+  muted = v;
+  audio.setMuted(muted);
+  prefs.muted = muted;
+  savePrefs();
+  $('sMute').checked = muted;
+}
+setMuted(prefs.muted);
 window.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyM') {
-    muted = !muted;
-    audio.setMuted(muted);
-  }
+  if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
+  if (keysFor('mute').includes(e.code)) setMuted(!muted);
   if ((e.code === 'Enter' || e.code === 'Space') && continueFn && !$('summary').classList.contains('hidden')) {
     e.preventDefault();
     continueFn();
@@ -911,6 +1077,7 @@ function currentSettings() {
     icing: $('rIcing').checked,
     penalties: $('rPenalties').checked,
     autoSwitch: $('rAutoSwitch').checked,
+    followPass: $('sFollowPass').checked,
   };
 }
 
@@ -971,8 +1138,7 @@ function netTick(dt, ui) {
 }
 
 function showPartyPanel(which) {
-  $('menu').classList.add('hidden');
-  $('party').classList.remove('hidden');
+  if (screen !== 'party') openPanel('party');
   $('partyEntry').classList.toggle('hidden', which !== 'entry');
   $('partyLobby').classList.toggle('hidden', which !== 'lobby');
   $('partyBrowse').classList.toggle('hidden', which !== 'browse');
@@ -1117,8 +1283,7 @@ function leaveParty() {
   party = null;
   updatePublishing();
   disposeGame();
-  $('party').classList.add('hidden');
-  $('menu').classList.remove('hidden');
+  openPanel('play', null);
 }
 
 function backToLobby() {
@@ -1139,9 +1304,9 @@ $('partyBtn').onclick = () => {
 };
 $('pBackBtn').onclick = () => {
   if (directory) directory.close();
-  $('party').classList.add('hidden');
-  $('menu').classList.remove('hidden');
+  openPanel('play', null);
 };
+$('pBackArrow').onclick = () => $('pBackBtn').click();
 $('pHostBtn').onclick = async () => {
   if (!window.Peer) return setStatus('pStatus', 'Online play could not load. Check your connection and reload the page.', true);
   audio.init();
@@ -1313,7 +1478,7 @@ function hostStart() {
   updatePublishing();
   netQueue = [];
   party.broadcast({ t: 'start', settings: { ...s, online: true, humans, roster: game.rosterData() } });
-  $('party').classList.add('hidden');
+  hideScreens();
   $('hud').classList.remove('hidden');
   game.start();
   snapCamera = true;
@@ -1326,8 +1491,7 @@ function guestStart(s) {
   disposeGame();
   game = new Game(scene, { ...s, localId: party.myId }, quietHooks);
   game.replica = true;
-  $('party').classList.add('hidden');
-  $('menu').classList.add('hidden');
+  hideScreens();
   $('hud').classList.remove('hidden');
   snapCamera = true;
 }
@@ -1621,8 +1785,9 @@ function frame(now) {
     replayClick = false;
     $('replayBadge').classList.toggle('hidden', !inReplay);
     $('msg').style.visibility = inReplay ? 'hidden' : '';
-    if (inReplay) $('replaySkip').textContent = game.replica ? 'The host can skip' : 'Press Space or click to skip';
-    if (ui.pausePressed) togglePause();
+    if (inReplay) $('replaySkip').textContent = game.replica ? 'The host can skip' : `Press ${keyLabel('shoot')} or click to skip`;
+    // while settings/help are open over the pause menu, the pause key doesn't fight them
+    if (ui.pausePressed && !screen) togglePause();
     if (ui.cameraPressed) {
       camMode = (camMode + 1) % CAM_MODES.length;
       showMessage('', `Camera: ${CAM_MODES[camMode]}`, '#fff', 1.2);

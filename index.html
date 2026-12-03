@@ -11,15 +11,43 @@
 <body>
   <canvas id="view"></canvas>
 
-  <!-- ===================== MAIN MENU ===================== -->
-  <div id="menu" class="overlay">
-    <div class="menu-card">
-      <div class="acct-bar">
-        <button id="acctChip" class="acct-chip"><span id="acctName">Guest</span><span class="tok">🪙 <b id="acctTokens">0</b></span><span id="acctAction" class="small">Sign in</span></button>
-      </div>
-      <h1 class="logo"><span>PUCK</span> <span class="alt">BROS</span></h1>
+  <!-- ===================== TITLE SCREEN ===================== -->
+  <div id="title" class="overlay title-screen">
+    <button id="acctChip" class="acct-chip corner"><span id="acctName">Guest</span><span class="tok">🪙 <b id="acctTokens">0</b></span><span id="acctAction" class="small">Sign in</span></button>
+    <div class="title-main">
+      <h1 class="logo big-logo"><span>PUCK</span> <span class="alt">BROS</span></h1>
       <p class="tag">3D arcade-sim hockey · real rink, real rules</p>
+      <button id="playBtn" class="big-btn play-btn">PLAY</button>
+      <div class="title-links">
+        <button id="settingsBtn" class="ghost-btn">⚙️ Settings</button>
+        <button id="helpBtn" class="ghost-btn">📖 Controls &amp; Rules</button>
+      </div>
+    </div>
+  </div>
 
+  <!-- ===================== PLAY HUB ===================== -->
+  <div id="play" class="overlay hidden">
+    <div class="menu-card">
+      <div class="card-head"><button class="back-btn" data-close aria-label="Back">←</button><h2>Play</h2></div>
+      <h3>Play a game</h3>
+      <div class="hub-grid">
+        <button id="quickBtn" class="hub-btn hot"><span>🏒</span>Quick Game<small>1 v 1, 2 v 2 or 3 v 3 vs the computer</small></button>
+        <button id="soBtn" class="hub-btn"><span>🥅</span>Shootout<small>Best of 3, then sudden death</small></button>
+        <button id="partyBtn" class="hub-btn party"><span>👥</span>Online Party<small>Play friends on other computers</small></button>
+      </div>
+      <h3>Get better</h3>
+      <div class="hub-grid">
+        <button id="trainBtn" class="hub-btn"><span>🏋️</span>Training Center<small>Drills &amp; medals</small></button>
+        <button id="shopBtn" class="hub-btn"><span>🛒</span>Stick Shop<small>Spend your tokens</small></button>
+        <button id="boardsBtn" class="hub-btn"><span>🏆</span>Leaderboards<small>Goals, time played…</small></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================== QUICK GAME SETUP ===================== -->
+  <div id="menu" class="overlay hidden">
+    <div class="menu-card">
+      <div class="card-head"><button class="back-btn" data-close aria-label="Back">←</button><h2>Game setup</h2></div>
       <div class="opt">
         <label>Game mode</label>
         <div class="seg" data-key="mode">
@@ -69,18 +97,40 @@
           <label class="tog"><input type="checkbox" id="rOffside" /> Offside</label>
           <label class="tog"><input type="checkbox" id="rIcing" /> Icing</label>
           <label class="tog"><input type="checkbox" id="rPenalties" /> Penalties</label>
-          <label class="tog"><input type="checkbox" id="rAutoSwitch" /> Auto-switch player</label>
         </div>
       </div>
       <div class="menu-actions">
         <button id="startBtn" class="big-btn">DROP THE PUCK</button>
-        <button id="partyBtn" class="ghost-btn party-btn">👥 Online Party</button>
-        <button id="helpBtn" class="ghost-btn">Controls &amp; Rules</button>
       </div>
-      <div class="hub-row">
-        <button id="trainBtn" class="hub-btn"><span>🏋️</span>Training Center<small>Drills &amp; medals</small></button>
-        <button id="shopBtn" class="hub-btn"><span>🏒</span>Stick Shop<small>Spend your tokens</small></button>
-        <button id="boardsBtn" class="hub-btn"><span>🏆</span>Leaderboards<small>Goals, time played…</small></button>
+    </div>
+  </div>
+
+  <!-- ===================== SETTINGS ===================== -->
+  <div id="settings" class="overlay hidden">
+    <div class="menu-card">
+      <div class="card-head"><button class="back-btn" data-close aria-label="Back">←</button><h2>Settings</h2></div>
+      <div class="tabs" id="setTabs" role="tablist">
+        <button data-v="keys" class="on" role="tab">Controls</button>
+        <button data-v="play" role="tab">Gameplay</button>
+        <button data-v="sound" role="tab">Sound</button>
+      </div>
+      <div class="tabpane" data-pane="keys">
+        <p class="small">Click a key to change it, then press the new key. Esc cancels, Backspace clears. A key can only do one thing, so taking it from another action unbinds it there.</p>
+        <div id="bindList" class="bind-list"></div>
+        <div class="menu-actions"><button id="bindReset" class="ghost-btn">Reset to defaults</button></div>
+        <p class="small">Gamepad: left stick move · A shoot/check · X pass/poke · B stop · RB sprint · LB backwards · Y switch skater · View goalie · D-pad cycle · Start pause</p>
+      </div>
+      <div class="tabpane hidden" data-pane="play">
+        <div class="set-list">
+          <label class="set-row"><span><b>Follow your passes</b><small>Control jumps to the teammate you pass to.</small></span><input type="checkbox" id="sFollowPass" /></label>
+          <label class="set-row"><span><b>Auto-switch to the puck carrier</b><small>Take over whichever teammate picks up the puck, and the center on face-offs.</small></span><input type="checkbox" id="rAutoSwitch" /></label>
+        </div>
+        <p class="small">The switch key only moves between skaters. Use the goalie key to jump into the net and back.</p>
+      </div>
+      <div class="tabpane hidden" data-pane="sound">
+        <div class="set-list">
+          <label class="set-row"><span><b>Mute all sound</b><small>Same as the mute key in game.</small></span><input type="checkbox" id="sMute" /></label>
+        </div>
       </div>
     </div>
   </div>
@@ -119,39 +169,36 @@
   <!-- ===================== TRAINING CENTER ===================== -->
   <div id="train" class="overlay hidden">
     <div class="menu-card wide-card">
-      <div class="card-head"><h2>Training Center</h2><span class="tok-pill">🪙 <b class="tokCount">0</b></span></div>
+      <div class="card-head"><button class="back-btn" data-close aria-label="Back">←</button><h2>Training Center</h2><span class="tok-pill">🪙 <b class="tokCount">0</b></span></div>
       <p class="tag">Drills are scored with bronze, silver and gold medals. Medals earn tokens — a new medal earns a big bonus.</p>
       <div class="drill-grid" id="drillGrid"></div>
-      <div class="menu-actions"><button class="ghost-btn" data-close>Back</button></div>
     </div>
   </div>
 
   <!-- ===================== STICK SHOP ===================== -->
   <div id="shop" class="overlay hidden">
     <div class="menu-card wide-card">
-      <div class="card-head"><h2>Stick Shop</h2><span class="tok-pill">🪙 <b class="tokCount">0</b></span></div>
+      <div class="card-head"><button class="back-btn" data-close aria-label="Back">←</button><h2>Stick Shop</h2><span class="tok-pill">🪙 <b class="tokCount">0</b></span></div>
       <p class="tag">Earn tokens by playing games (wins, goals, assists, saves, hits) and by winning medals in the Training Center.</p>
       <div class="stick-grid" id="stickGrid"></div>
       <p id="shopStatus" class="status"></p>
-      <div class="menu-actions"><button class="ghost-btn" data-close>Back</button></div>
     </div>
   </div>
 
   <!-- ===================== LEADERBOARDS ===================== -->
   <div id="boards" class="overlay hidden">
     <div class="menu-card wide-card">
-      <h2>Leaderboards</h2>
+      <div class="card-head"><button class="back-btn" data-close aria-label="Back">←</button><h2>Leaderboards</h2></div>
       <div class="seg board-tabs" id="boardTabs"></div>
       <table class="statgrid board"><thead><tr><th>#</th><th>Player</th><th id="boardCol">Value</th></tr></thead><tbody id="boardRows"></tbody></table>
       <p class="small">Ranks every account on this device.</p>
-      <div class="menu-actions"><button class="ghost-btn" data-close>Back</button></div>
     </div>
   </div>
 
   <!-- ===================== ONLINE PARTY ===================== -->
   <div id="party" class="overlay hidden">
     <div class="menu-card">
-      <h2>Online Party</h2>
+      <div class="card-head"><button class="back-btn" id="pBackArrow" aria-label="Back">←</button><h2>Online Party</h2></div>
       <div id="partyEntry">
         <p class="tag">Play with friends online. Every empty spot on both teams is filled with a bot.</p>
         <p id="pLanNote" class="lan-note hidden"></p>
@@ -233,48 +280,49 @@
   <!-- ===================== HELP ===================== -->
   <div id="help" class="overlay hidden">
     <div class="menu-card help">
-      <h2>Controls</h2>
+      <div class="card-head"><button class="back-btn" data-close aria-label="Back">←</button><h2>Controls</h2></div>
+      <p class="small">These are your current keys. Change them in Settings → Controls.</p>
       <div class="cols">
         <div>
           <h3>Skating</h3>
           <table>
-            <tr><td><kbd>W A S D</kbd> / arrows</td><td>Skate (camera-relative)</td></tr>
-            <tr><td><kbd>Shift</kbd></td><td>Sprint (uses stamina)</td></tr>
-            <tr><td><kbd>X</kbd> (hold)</td><td>Skate backwards — locks your facing</td></tr>
-            <tr><td><kbd>Q</kbd></td><td>Hockey stop</td></tr>
+            <tr><td><kbd data-k="up"></kbd> <kbd data-k="left"></kbd> <kbd data-k="down"></kbd> <kbd data-k="right"></kbd></td><td>Skate (camera-relative)</td></tr>
+            <tr><td><kbd data-k="sprint"></kbd></td><td>Sprint (uses stamina)</td></tr>
+            <tr><td><kbd data-k="back"></kbd> (hold)</td><td>Skate backwards — locks your facing</td></tr>
+            <tr><td><kbd data-k="stop"></kbd></td><td>Hockey stop</td></tr>
             <tr><td>Reverse direction at speed</td><td>Automatic hockey stop &amp; pivot</td></tr>
           </table>
           <h3>Offense (with the puck)</h3>
           <table>
-            <tr><td><kbd>Space</kbd> tap</td><td>Quick wrist shot / snap</td></tr>
-            <tr><td><kbd>Space</kbd> hold</td><td>Charge — full charge = slapshot (higher &amp; harder)</td></tr>
-            <tr><td>While holding <kbd>Space</kbd></td><td>Aim: <kbd>W</kbd>/<kbd>S</kbd> move the gold target up/down, <kbd>A</kbd>/<kbd>D</kbd> left/right (shown on the mini net)</td></tr>
-            <tr><td><kbd>F</kbd></td><td>Pass (toward the teammate you point at)</td></tr>
+            <tr><td><kbd data-k="shoot"></kbd> tap</td><td>Quick wrist shot / snap</td></tr>
+            <tr><td><kbd data-k="shoot"></kbd> hold</td><td>Charge — full charge = slapshot (higher &amp; harder)</td></tr>
+            <tr><td>While charging</td><td>Aim with the skate keys: up/down move the gold target up/down, left/right move it sideways (shown on the mini net)</td></tr>
+            <tr><td><kbd data-k="pass"></kbd></td><td>Pass toward the teammate you point at — you take control of them (turn off in Settings)</td></tr>
           </table>
         </div>
         <div>
           <h3>Defense (without the puck)</h3>
           <table>
-            <tr><td><kbd>Space</kbd></td><td>Body check</td></tr>
-            <tr><td><kbd>F</kbd></td><td>Poke check (miss the puck = tripping!)</td></tr>
-            <tr><td><kbd>E</kbd> / <kbd>Tab</kbd></td><td>Switch to the teammate nearest the puck (marked with a white ring)</td></tr>
-            <tr><td><kbd>R</kbd></td><td>Cycle through every teammate (goalie included) — a bot takes over the one you leave</td></tr>
-            <tr><td><kbd>G</kbd></td><td>Take control of your goalie / back to skater</td></tr>
+            <tr><td><kbd data-k="shoot"></kbd></td><td>Body check</td></tr>
+            <tr><td><kbd data-k="pass"></kbd></td><td>Poke check (miss the puck = tripping!)</td></tr>
+            <tr><td><kbd data-k="switch"></kbd></td><td>Switch to the skater nearest the puck (white ring)</td></tr>
+            <tr><td><kbd data-k="cycle"></kbd></td><td>Cycle through your skaters — a bot takes over the one you leave</td></tr>
+            <tr><td><kbd data-k="goalie"></kbd></td><td>Play goalie / back to skater (never part of switching)</td></tr>
           </table>
           <h3>Goalie</h3>
           <table>
-            <tr><td><kbd>W A S D</kbd></td><td>Move in the crease</td></tr>
-            <tr><td><kbd>Space</kbd> (hold)</td><td>Butterfly drop</td></tr>
-            <tr><td><kbd>F</kbd> / <kbd>Q</kbd></td><td>Pass it out / freeze the puck</td></tr>
+            <tr><td>Skate keys</td><td>Move in the crease</td></tr>
+            <tr><td><kbd data-k="shoot"></kbd> (hold)</td><td>Butterfly drop</td></tr>
+            <tr><td><kbd data-k="pass"></kbd> / <kbd data-k="stop"></kbd></td><td>Pass it out / freeze the puck</td></tr>
           </table>
           <h3>General</h3>
           <table>
-            <tr><td><kbd>C</kbd></td><td>Change camera</td></tr>
-            <tr><td><kbd>P</kbd> / <kbd>Esc</kbd></td><td>Pause</td></tr>
-            <tr><td><kbd>M</kbd></td><td>Mute</td></tr>
-            <tr><td><kbd>Space</kbd> / click</td><td>Skip a goal replay</td></tr>
+            <tr><td><kbd data-k="camera"></kbd></td><td>Change camera</td></tr>
+            <tr><td><kbd data-k="pause"></kbd></td><td>Pause</td></tr>
+            <tr><td><kbd data-k="mute"></kbd></td><td>Mute</td></tr>
+            <tr><td><kbd data-k="shoot"></kbd> / click</td><td>Skip a goal replay</td></tr>
           </table>
-          <p class="small">Gamepad: left stick move · A shoot/check · X pass/poke · B stop · RB sprint · LB backwards · Y switch · View goalie · Start pause</p>
+          <p class="small">Gamepad: left stick move · A shoot/check · X pass/poke · B stop · RB sprint · LB backwards · Y switch skater · View goalie · D-pad cycle · Start pause</p>
         </div>
       </div>
       <h2>Rules</h2>
@@ -313,8 +361,8 @@
     </div>
     <canvas id="minimap" width="244" height="104"></canvas>
     <div id="msg"><div class="big"></div><div class="sub"></div></div>
-    <div id="replayBadge" class="hidden"><b>⟲ REPLAY</b><span id="replaySkip">Press Space or click to skip</span></div>
-    <div id="hint">WASD skate · Shift sprint · X backwards · Space shoot/check · F pass/poke · E switch · R cycle · G goalie · C camera · P pause</div>
+    <div id="replayBadge" class="hidden"><b>⟲ REPLAY</b><span id="replaySkip">Click to skip</span></div>
+    <div id="hint"></div>
   </div>
 
   <!-- ===================== PAUSE ===================== -->
@@ -322,6 +370,7 @@
     <div class="menu-card small-card">
       <h2>Paused</h2>
       <button class="big-btn" id="resumeBtn">RESUME</button>
+      <button class="ghost-btn" id="pauseSetBtn">⚙️ Settings</button>
       <button class="ghost-btn" id="pauseHelpBtn">Controls &amp; Rules</button>
       <button class="ghost-btn" id="quitBtn">Quit to menu</button>
     </div>
