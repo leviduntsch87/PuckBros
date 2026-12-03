@@ -117,14 +117,18 @@ try {
 const saveRemote = () => ls.set(REMOTE_STORE, JSON.stringify(Object.fromEntries(remote)));
 let privKey = null;
 let renderSoon = 0;
+const stats = { received: 0, unreadable: 0, last: 0 };
 async function onRemote(m) {
   if (!privKey || !m || !m.box) return;
   let s;
   try {
     s = await openBox(m.box, privKey);
   } catch {
-    return; // not sealed for this admin key
+    stats.unreadable++; // sealed for a different admin key
+    return;
   }
+  stats.received++;
+  stats.last = Date.now();
   if (!s || typeof s.email !== 'string' || typeof s.name !== 'string') return;
   const id = s.email.trim().toLowerCase();
   const old = remote.get(id);
@@ -157,6 +161,8 @@ function liveStatus() {
   el.className = 'live ' + (n ? 'on' : 'off');
   el.textContent = n ? `Live · ${remote.size} synced` : 'Connecting…';
   el.title = n ? `Connected to ${n} of 4 sync servers. New accounts and stats appear here automatically.` : 'Connecting to the sync servers…';
+  const d = $('syncDiag');
+  if (d) d.textContent = `${n} of 4 sync servers connected · ${stats.received} updates received this visit${stats.last ? ' · last at ' + new Date(stats.last).toLocaleTimeString() : ''}${stats.unreadable ? ` · ${stats.unreadable} sealed for a different admin key` : ''}`;
 }
 // the Guest slot only counts once it has done something
 const hasProgress = (r) => !r.guest || r.games || r.drillsPlayed || r.tokens !== START_TOKENS || r.owned > 1 || r.time > 30;
@@ -454,6 +460,7 @@ function viewData() {
       h('div', { class: 'card' },
         h('h3', {}, 'Synced accounts'),
         h('p', { class: 'muted' }, `${remote.size} accounts received from other devices are kept in this browser.`),
+        h('p', { id: 'syncDiag', class: 'muted' }, 'Connecting to the sync servers…'),
         h('button', { class: 'btn', onclick: () => { remote.clear(); saveRemote(); render(); toast('Cleared. Accounts reappear as their players play.'); } }, 'Clear synced list'),
         h('h3', {}, 'Danger zone'),
         h('button', { class: 'btn danger', onclick: wipeAll }, 'Delete all accounts'))),

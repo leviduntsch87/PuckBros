@@ -9,6 +9,18 @@ import { seal, canSeal } from './seal.js';
 
 const queue = new Map(); // syncId -> [id, account]
 let timer = 0;
+// per account: { state: 'sending' | 'saved' | 'offline' | 'error', at, servers }
+const status = new Map();
+const listeners = new Set();
+const watching = new Set();
+export const syncStatus = (syncId) => status.get(syncId) || null;
+export function onSyncStatus(fn) {
+  listeners.add(fn);
+}
+function setStatus(syncId, st) {
+  status.set(syncId, { ...(status.get(syncId) || {}), ...st });
+  listeners.forEach((f) => f(syncId, status.get(syncId)));
+}
 let relay = null;
 const getRelay = () => (relay ||= import('../net/relay.js'));
 
@@ -52,9 +64,32 @@ export async function flush() {
   const items = [...queue.entries()];
   queue.clear();
   try {
-    const { relayRetain } = await getRelay();
-    for (const [syncId, [id, a]] of items) relayRetain(ACCOUNT_TOPIC + syncId, { v: 1, box: await seal(summary(id, a), ADMIN_PUBLIC_KEY) });
-  } catch {
+    const { relayRetain, relaySubscribe, relayLinks } = await getRelay();
+    for (const [syncId, [id, a]] of items) {
+      const topic = ACCOUNT_TOPIC + syncId;
+      const msg = { v: 1, box: await seal(summary(id, a), ADMIN_PUBLIC_KEY) };
+      relayRetain(topic, msg);
+      setStatus(syncId, { state: 'sending', mid: msg.mid, sentAt: Date.now() });
+      // read our own message back: proof that a server stored it
+      if (!watching.has(topic)) {
+        watching.add(topic);
+        relaySubscribe(topic, (m) => {
+          const cur = status.get(syncId);
+          if (cur && m.mid === cur.mid) setStatus(syncId, { state: 'saved', at: Date.now(), servers: relayLinks() });
+        });
+      }
+      setTimeout(() => {
+        const cur = status.get(syncId);
+        if (!cur || cur.state !== 'sending' || cur.mid !== msg.mid) return;
+        setStatus(syncId, { state: relayLinks() ? 'error' : 'offline' });
+        // keep trying while the page is open
+        if (!queue.has(syncId)) queue.set(syncId, [id, a]);
+        clearTimeout(timer);
+        timer = setTimeout(flush, 30000);
+      }, 20000);
+    }
+  } catch (e) {
+    for (const [syncId] of items) setStatus(syncId, { state: 'error', error: String((e && e.message) || e) });
     // try again later
     for (const [k, v] of items) if (!queue.has(k)) queue.set(k, v);
     timer = setTimeout(flush, 60000);

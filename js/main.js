@@ -6,7 +6,7 @@ import { Input } from './core/input.js';
 import { Audio } from './core/audio.js';
 import { Party, Directory, detectLan, lanInfo, warmUp } from './net/net.js';
 import * as profile from './core/profile.js';
-import { syncEnabled } from './core/sync.js';
+import { syncEnabled, syncStatus, onSyncStatus } from './core/sync.js';
 import { STICKS, stickById } from './core/gear.js';
 import { DRILLS, drillById } from './game/drills.js';
 import { loadCharacters } from './render/characters.js';
@@ -685,6 +685,7 @@ function renderAccount() {
   const a = profile.current();
   $('avName').textContent = a.name;
   $('avEmail').textContent = a.email;
+  showSync();
   const s = a.stats;
   const tiles = [
     ['🪙 Tokens', a.tokens], ['Time played', fmtTime(s.time)], ['Games', s.games], ['Wins', s.wins],
@@ -693,6 +694,20 @@ function renderAccount() {
   ];
   $('avStats').innerHTML = tiles.map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('');
 }
+// is this account on the admin page yet?
+function showSync() {
+  const el = $('avSync');
+  const a = profile.current();
+  if (profile.isGuest() || !syncEnabled()) return (el.textContent = '');
+  const st = a.syncId && syncStatus(a.syncId);
+  const t = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  el.textContent = !st || st.state === 'sending' ? 'Syncing to the admin page…'
+    : st.state === 'saved' ? `✓ Synced to the admin page at ${t(st.at)}`
+    : st.state === 'offline' ? '⚠ Not synced: this network blocks the sync servers (online parties won\'t work here either).'
+    : '⚠ Not synced yet. It will try again.';
+}
+onSyncStatus(() => !$('acctView').classList.contains('hidden') && showSync());
+
 $('aGo').onclick = async () => {
   const st = $('aStatus');
   st.classList.remove('err');
