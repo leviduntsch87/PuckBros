@@ -437,6 +437,23 @@ def rigid(ob, bone):
     g.add([v.index for v in ob.data.vertices], 1.0, 'REPLACE')
 
 
+def pull_to(ob, bone, fn):
+    """Move a share fn(p) (0..1) of each vertex's weight onto `bone`."""
+    g = ob.vertex_groups.get(bone) or ob.vertex_groups.new(name=bone)
+    for v in ob.data.vertices:
+        c = fn(Gm(v.co))
+        if c <= 0.0:
+            continue
+        own = 0.0
+        for gr in v.groups:
+            grp = ob.vertex_groups[gr.group]
+            if grp.name == bone:
+                own = gr.weight
+            else:
+                grp.add([v.index], gr.weight * (1 - c), 'REPLACE')
+        g.add([v.index], own * (1 - c) + c, 'REPLACE')
+
+
 def split_pad(ob, n):
     """Hand the lower pad's shin weight down the pad1 -> pad2 chain, blended so the
     pad bends smoothly rather than kinking at the bone joints."""
@@ -665,10 +682,10 @@ def socks(S, goalie=False):
         knee, ank = S['shin_' + n][0], S['shin_' + n][1]
         d = ank - knee
         top = knee + (S['thigh_' + n][0] - knee) * 0.22
-        g.tube([(top, 0.085, 0.088), (knee, 0.08, 0.082), (knee + d * 0.25, 0.076, 0.08), (knee + d * 0.55, 0.073, 0.075),
-                (knee + d * 0.8, 0.066, 0.068), (ank + V(0, 0.1, 0), 0.062, 0.064)], side=V(1, 0, 0), n=22)
-        g.ellipsoid(knee + V(0, -0.01, 0.06), (0.066, 0.075, 0.04))  # shin guard knee cap
-        g.ellipsoid(knee + d * 0.45 + V(0, 0, 0.045), (0.058, 0.15, 0.04))  # shin guard front
+        g.tube([(top, 0.08, 0.082), (knee, 0.074, 0.076), (knee + d * 0.25, 0.071, 0.074), (knee + d * 0.55, 0.068, 0.07),
+                (knee + d * 0.8, 0.063, 0.065), (ank + V(0, 0.1, 0), 0.06, 0.062)], side=V(1, 0, 0), n=22)
+        g.ellipsoid(knee + V(0, -0.01, 0.05), (0.058, 0.066, 0.032))  # shin guard knee cap
+        g.ellipsoid(knee + d * 0.45 + V(0, 0, 0.04), (0.054, 0.15, 0.035))  # shin guard front
     ob = obj('socks', g)
     remesh(ob, 0.01, smooth=5, lam=0.5, dec=0.35)
     bands = (0.37, 0.39, 0.415, 0.435, 0.46, 0.68)
@@ -1061,49 +1078,123 @@ def goalie_pads(S):
     return obs
 
 
-def blocker_trapper(S):
-    # trapper on the left hand: big round mitt opening forward with a T web
-    wr, a, g, p = glove_frame(S, 'L')
-    G_ = Geo()
-    G_.tube([(wr - a * 0.13, 0.1, 0.1), (wr - a * 0.02, 0.09, 0.09), (wr + a * 0.02, 0.08, 0.08)], side=g, n=20, caps=(True, False))
-    G_.ellipsoid(wr + a * 0.12 + p * 0.02, (0.16, 0.2, 0.07), axes=(g, a, p))
-    G_.ellipsoid(wr + a * 0.27 + g * 0.04 + p * 0.04, (0.06, 0.08, 0.04), axes=(g, a, p))
-    G_.tube([(wr + a * 0.0 - g * 0.15, 0.04, 0.04), (wr + a * 0.18 - g * 0.17, 0.042, 0.042), (wr + a * 0.3 - g * 0.12, 0.04, 0.04)],
-            side=p, n=12)
-    tr = obj('trapper', G_)
-    remesh(tr, 0.011, smooth=4, lam=0.5, dec=0.3)
+def sweep(G, frame, pts, e=8.0, n=24, caps=True):
+    """Rounded-rectangle sections along a path, in a glove frame.
+    frame(x, y, z) -> point; pts: [(x, y, z, half_x, half_z)] stacked along local y."""
+    rings = []
+    for x, y, z, hx, hz in pts:
+        ring = []
+        for i in range(n):
+            u, v = se(2 * pi * i / n, e)
+            ring.append(frame(x + u * hx, y, z + v * hz))
+        rings.append(ring)
+    f, l = pts[0], pts[-1]
+    G.rings(rings, frame(f[0], f[1], f[2]) if caps else None, frame(l[0], l[1], l[2]) if caps else None)
 
-    def fnt(c, nrm):
-        if nrm.dot(p) > 0.5 and (c - wr).dot(a) > 0.04:
-            return SLOTS['PALM']
-        if (c - wr).dot(a) < 0.0:
+
+def sweep_x(G, frame, pts, e=8.0, n=20):
+    """Same, stacked along local x: [(x, y, z, half_y, half_z)]."""
+    rings = []
+    for x, y, z, hy, hz in pts:
+        ring = []
+        for i in range(n):
+            u, v = se(2 * pi * i / n, e)
+            ring.append(frame(x, y + u * hy, z + v * hz))
+        rings.append(ring)
+    f, l = pts[0], pts[-1]
+    G.rings(rings, frame(f[0], f[1], f[2]), frame(l[0], l[1], l[2]))
+
+
+def blocker_trapper(S):
+    # ---- trapper (catching glove) on the left hand. Local frame: x toward the thumb,
+    # y along the fingers, z out of the palm (the pocket faces the shooter).
+    wr, a, g, p = glove_frame(S, 'L')
+    fr = lambda x, y, z, wr=wr, a=a, g=g, p=p: wr + g * x + a * y + p * z
+    G_ = Geo()
+    G_.tube([(wr - a * 0.13, 0.085, 0.085), (wr - a * 0.02, 0.08, 0.08), (wr + a * 0.03, 0.07, 0.07)], side=g, n=20, caps=(True, False))
+    # cuff: the flat wrist plate below the pocket, wider on the thumb side
+    sweep(G_, fr, [(0.025, -0.19, 0.035, 0.12, 0.016), (0.025, -0.18, 0.035, 0.13, 0.024), (0.025, -0.02, 0.035, 0.13, 0.024),
+                   (0.025, 0.0, 0.035, 0.12, 0.016)], e=10.0)
+    # palm and the base of the pocket
+    sweep(G_, fr, [(-0.02, -0.01, -0.005, 0.14, 0.02), (-0.02, 0.0, -0.005, 0.155, 0.03), (-0.02, 0.15, 0.0, 0.155, 0.03),
+                   (-0.02, 0.16, 0.0, 0.14, 0.02)], e=6.0)
+    # finger section: long and padded, curling forward into the pocket at the top
+    fp = []
+    for k in range(9):
+        t = k / 8
+        fp.append((-0.11 + 0.045 * t * t, 0.04 + 0.33 * t, 0.075 * t * t, 0.066 * (1 - 0.25 * t ** 3), 0.042 * (1 - 0.3 * t ** 3)))
+    sweep(G_, fr, fp, e=5.0)
+    # thumb: shorter, curling in toward the fingers
+    tp = []
+    for k in range(7):
+        t = k / 6
+        tp.append((0.105 - 0.04 * t * t, 0.0 + 0.27 * t, 0.012 + 0.07 * t * t, 0.045 * (1 - 0.25 * t ** 3), 0.034 * (1 - 0.3 * t ** 3)))
+    sweep(G_, fr, tp, e=5.0)
+    tr = obj('trapper', G_)
+    remesh(tr, 0.008, smooth=2, lam=0.5, dec=0.35)
+    for y in (-0.17, -0.15):
+        cut(tr, fr(0, y, 0), a)
+
+    def fnt(c, nrm, wr=wr, a=a, g=g, p=p):
+        q = c - wr
+        x, y, z = q.dot(g), q.dot(a), q.dot(p)
+        if y < -0.005 and z > 0.0:
+            # cuff face: team colour with a trim line near the bottom
+            return SLOTS['T'] if -0.17 <= y < -0.15 else SLOTS['P']
+        if y < 0.0:
             return SLOTS['S']
-        return SLOTS['PAD'] if (c - wr).dot(g) > -0.12 else SLOTS['P']
+        if nrm.dot(p) > 0.35:
+            return SLOTS['PAD']  # white pocket
+        if nrm.dot(p) < -0.35:
+            return SLOTS['PAD'] if y > 0.12 else SLOTS['P']
+        return SLOTS['P']  # binding round the edges
     paint(tr, fnt, KIND['pad'])
-    # blocker on the right hand: a board on the back of the hand
+    # T-trap web between thumb and fingers, kept as its own piece so the lacing stays
+    # crisp: an upright lace bar, a cross bar at the top and the lacing panel behind
+    W_ = Geo()
+    sweep(W_, fr, [(0.0, 0.12, 0.045, 0.012, 0.009), (0.0, 0.13, 0.047, 0.014, 0.011), (0.0, 0.32, 0.066, 0.014, 0.011),
+                   (0.0, 0.33, 0.066, 0.012, 0.009)], e=6.0, n=16)
+    sweep_x(W_, fr, [(-0.06, 0.322, 0.072, 0.011, 0.009), (-0.055, 0.322, 0.073, 0.014, 0.011), (0.065, 0.315, 0.076, 0.014, 0.011),
+                     (0.07, 0.315, 0.076, 0.011, 0.009)], e=6.0, n=16)
+    nb = len(W_.f)
+    sweep(W_, fr, [(0.005, 0.13, 0.03, 0.05, 0.004), (0.005, 0.14, 0.032, 0.058, 0.005), (0.005, 0.31, 0.058, 0.066, 0.005),
+                   (0.005, 0.32, 0.058, 0.06, 0.004)], e=4.0, n=20)
+    web = obj('trapperWeb', W_)
+    for i, f in enumerate(web.data.polygons):
+        f.use_smooth = True
+    uv = web.data.uv_layers.new(name='slots')
+    for f in web.data.polygons:
+        sl = SLOTS['DARK'] if f.index < nb else SLOTS['GREY']
+        for li in f.loop_indices:
+            uv.data[li].uv = (sl + 0.5, KIND['pad'] + 0.5)
+    tr = join([tr, web], 'trapper')
+
+    # ---- blocker on the right hand: a square-cornered board on the back of the hand
+    # with one stripe in the team colour
     wr, a, g, p = glove_frame(S, 'R')
     H = Geo()
     H.tube([(wr - a * 0.12, 0.08, 0.085), (wr - a * 0.02, 0.07, 0.074), (wr + a * 0.02, 0.064, 0.068)], side=g, n=20, caps=(True, False))
     H.ellipsoid(wr + a * 0.055, (0.055, 0.06, 0.048), axes=(g, a, -p))
-    bc = wr + a * 0.06 - p * 0.075
+    bc = wr + a * 0.09 - p * 0.075
     rings = []
-    for k, off in enumerate((-0.03, -0.022, 0.022, 0.03)):
-        sc = 0.93 if k in (0, 3) else 1.0
+    for k, off in enumerate((-0.03, -0.026, 0.026, 0.03)):
+        sc = 0.96 if k in (0, 3) else 1.0
         ring = []
-        for i in range(24):
-            x, y = se(2 * pi * i / 24, 6)
-            ring.append(bc + g * (x * 0.105 * sc) + a * (y * 0.2 * sc + 0.02) - p * off)
+        for i in range(32):
+            x, y = se(2 * pi * i / 32, 16)
+            ring.append(bc + g * (x * 0.12 * sc) + a * (y * 0.18 * sc) - p * off)
         rings.append(ring)
     H.rings(rings, bc + p * 0.03, bc - p * 0.03)
     bl = obj('blocker', H)
-    remesh(bl, 0.009, smooth=2, lam=0.4, dec=0.35)
+    remesh(bl, 0.007, smooth=1, lam=0.4, dec=0.4)
+    S0, S1 = 0.155, 0.19  # stripe band, along the hand from the wrist
+    for y in (S0, S1):
+        cut(bl, wr + a * y, a, lambda c, wr=wr, p=p: (c - wr).dot(-p) > 0.035)
 
-    def fnb(c, nrm):
+    def fnb(c, nrm, wr=wr, a=a, p=p):
         q = c - wr
-        if q.dot(-p) > 0.04:
-            if abs(q.dot(a) - 0.12) < 0.03:
-                return SLOTS['P']
-            return SLOTS['PAD']
+        if q.dot(-p) > 0.035:
+            return SLOTS['P'] if S0 <= q.dot(a) < S1 else SLOTS['PAD']
         if q.dot(a) < 0.0:
             return SLOTS['S']
         return SLOTS['P']
@@ -1361,12 +1452,14 @@ def build(goalie=False):
         # one leg blends toward the other leg's bones and balloons when the legs spread
         # or cross. Only the crotch seam of the breezers may share both thighs.
         if bn.endswith('_L'):
-            return p.x > (-0.03 if p.y > 0.85 else 0.0)
+            return p.x >= 0.0
         if bn.endswith('_R'):
-            return p.x < (0.03 if p.y > 0.85 else 0.0)
+            return p.x <= 0.0
         return True
 
     weigh(Br, S, ['hips', 'spine', 'thigh_L', 'thigh_R'], allow=leg_allow)
+    # the crotch rides with the pelvis, so it isn't stretched between the legs
+    pull_to(Br, 'hips', lambda p: (1 - ss(0.0, 0.08, abs(p.x))) * ss(0.72, 0.86, p.y))
     weigh(So, S, ['thigh_L', 'thigh_R', 'shin_L', 'shin_R', 'foot_L', 'foot_R'], allow=leg_allow)
     weigh(Hd, S, ['chest', 'neck', 'head'])
     for d, bones in dec:
