@@ -438,7 +438,7 @@ function makeNetTexture() {
   const n = 4; // cells per tile
   const step = 256 / n;
   // faint haze between the strands: from a distance a real net reads as a soft white veil
-  ctx.fillStyle = 'rgba(255,255,255,0.1)';
+  ctx.fillStyle = 'rgba(255,255,255,0.14)';
   ctx.fillRect(0, 0, 256, 256);
   // thick braided cord: a grey edge, a white core and a bright twist highlight
   const strands = (width, style, dash) => {
@@ -456,8 +456,8 @@ function makeNetTexture() {
       ctx.stroke();
     }
   };
-  strands(17, 'rgba(150,152,150,1)');
-  strands(13, 'rgba(236,236,232,1)');
+  strands(17, 'rgba(212,214,214,1)');
+  strands(13, 'rgba(250,250,248,1)');
   strands(4, 'rgba(255,255,255,1)', [5, 6]);
   ctx.setLineDash([]);
   // knots where the cords cross
@@ -465,11 +465,11 @@ function makeNetTexture() {
     for (let j = 0; j <= n; j++) {
       const x = i * step;
       const y = j * step;
-      ctx.fillStyle = 'rgba(150,152,150,1)';
+      ctx.fillStyle = 'rgba(212,214,214,1)';
       ctx.beginPath();
       ctx.arc(x, y, 12.5, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(244,244,240,1)';
+      ctx.fillStyle = 'rgba(255,255,253,1)';
       ctx.beginPath();
       ctx.arc(x - 1, y - 1, 10, 0, Math.PI * 2);
       ctx.fill();
@@ -502,6 +502,9 @@ function buildGoal(side) {
     depthWrite: false,
     side: THREE.DoubleSide,
     roughness: 0.95,
+    // bright white nylon: a touch of self-light keeps it white inside the net's shade
+    emissive: 0x8a8a8a,
+    emissiveMap: netTex,
   });
   const tmp = new THREE.Vector3();
 
@@ -664,7 +667,9 @@ function buildGoal(side) {
   let idle = true;
   g.userData.updateNet = (puck, dt) => {
     let target = 0;
-    if (puck) {
+    // only a puck that went in through the mouth stretches the mesh (one resting
+    // against the outside of the net mustn't make it look like a goal)
+    if (puck && puck.inNet === side) {
       const lx = side * puck.x - RINK.GOAL_X;
       const lz = side * puck.z;
       const ly = puck.y;

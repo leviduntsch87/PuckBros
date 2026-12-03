@@ -194,9 +194,10 @@ export class Puck {
 
     this.collideGoals(px, py, pz, h);
 
-    // goalies (sphere-based bodies)
+    // goalies (sphere-based bodies); once the puck is over the line it's a goal and no
+    // glove or pad can reach back into the net for it
     for (const gk of world.goalies) {
-      if (!gk.active) continue;
+      if (!gk.active || this.inNet) continue;
       if (gk.collidePuck(this, h)) {
         if (this.goalieHolder) return;
       }
@@ -361,10 +362,15 @@ export class Puck {
       }
       if (!inBox) continue;
       const pu = s * px;
-      const cameFromFront = pu <= RINK.GOAL_X + 0.001 && Math.abs(pz) < GOAL.HW && py < GOAL.H;
+      // in through the mouth, or already inside at the start of the step: a goalie (or
+      // skater) knocked it back over the line, and it can only have got there from the
+      // front. Only a puck coming from outside the net's shape hits the mesh from outside.
+      const wasInside = pu > RINK.GOAL_X && Math.abs(pz) < GOAL.HW && py < GOAL.H && pu - RINK.GOAL_X < netDepth(pz, py);
+      const cameFromFront = wasInside || (pu <= RINK.GOAL_X + 0.001 && Math.abs(pz) < GOAL.HW && py < GOAL.H);
       if (cameFromFront) {
         this.inNet = s;
         this.events.push({ type: 'netEntry', side: s });
+        this.events.push({ type: 'goalline', side: s });
         continue;
       }
       // hit the outside of the net

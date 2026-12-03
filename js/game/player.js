@@ -654,7 +654,7 @@ export class Goalie {
     // ---- shot tracking: predict where a moving puck crosses our plane
     let wantButterfly = false;
     let limbTarget = null;
-    const free = !puck.holder && !puck.goalieHolder;
+    const free = !puck.holder && !puck.goalieHolder && !puck.inNet;
     if (free && -s * puck.vx < -6 && Math.hypot(puck.vx, puck.vz) > 7) {
       const t = (this.x - puck.x) / puck.vx;
       if (t > 0 && t < 1.2) {

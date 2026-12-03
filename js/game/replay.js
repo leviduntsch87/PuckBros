@@ -7,7 +7,7 @@ const SKATER_RAW = ['visible', 'celebrate', 'backskating', 'state'];
 const GOALIE_NUM = ['x', 'z', 'facing', 'vx', 'vz', 'butterfly', 'glove.lx', 'glove.ly', 'glove.lz', 'blocker.lx', 'blocker.ly', 'blocker.lz', 'stick.lx', 'stick.lz'];
 const GOALIE_RAW = ['visible', 'active'];
 const PUCK_NUM = ['x', 'y', 'z', 'rot'];
-const PUCK_RAW = ['holder', 'goalieHolder'];
+const PUCK_RAW = ['holder', 'goalieHolder', 'inNet'];
 const ANGLES = new Set(['facing']);
 
 const getter = (path) => {

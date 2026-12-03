@@ -1569,7 +1569,7 @@ export class Game {
         r(g.x), r(g.z), r(g.facing), r(g.butterfly), r(g.glove.lx), r(g.glove.ly), r(g.glove.lz),
         r(g.blocker.lx), r(g.blocker.ly), r(g.blocker.lz), r(g.stick.lx), r(g.stick.lz), g.active ? 1 : 0, g.visible ? 1 : 0, r(g.vx), r(g.vz),
       ]),
-      pk: [r(p.x), r(p.y), r(p.z), r(p.vx), r(p.vy), r(p.vz), p.holder ? this.skaters.indexOf(p.holder) : -1, p.goalieHolder ? p.goalieHolder.team : -1],
+      pk: [r(p.x), r(p.y), r(p.z), r(p.vx), r(p.vy), r(p.vz), p.holder ? this.skaters.indexOf(p.holder) : -1, p.goalieHolder ? p.goalieHolder.team : -1, p.inNet],
       hu: this.humans.map((h) => [h.id, this.entityId(h.entity)]),
       rp: this.replay.active ? 1 : 0,
     };
@@ -1623,6 +1623,7 @@ export class Game {
     const pk = d.pk;
     this.puck.holder = pk[6] >= 0 ? this.skaters[pk[6]] : null;
     this.puck.goalieHolder = pk[7] >= 0 ? this.goalies[pk[7]] : null;
+    this.puck.inNet = pk[8] || 0;
     if (first) [this.puck.x, this.puck.y, this.puck.z] = pk;
     for (const [id, eid] of d.hu) {
       const h = this.humans.find((x) => x.id === id);

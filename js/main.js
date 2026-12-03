@@ -211,14 +211,14 @@ function updateParticles(dt) {
   }
   pGeo.attributes.position.needsUpdate = true;
 }
-// goal light: green goal mouth + a target where the puck went in
-const GREEN = 0x22ff66;
+// goal light: red goal mouth + a target where the puck went in
+const GOAL_RED = 0xff2a1e;
 const goalFx = new THREE.Group();
 const gfxAdd = (m) => ((m.renderOrder = 998), goalFx.add(m), m);
-const gfxMouthMat = new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
+const gfxMouthMat = new THREE.MeshBasicMaterial({ color: GOAL_RED, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false });
 const gfxMouth = gfxAdd(new THREE.Mesh(new THREE.PlaneGeometry(GOAL.HW * 2, GOAL.H), gfxMouthMat));
 gfxMouth.position.y = GOAL.H / 2;
-const gfxFrameMat = new THREE.MeshBasicMaterial({ color: GREEN, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+const gfxFrameMat = new THREE.MeshBasicMaterial({ color: GOAL_RED, transparent: true, side: THREE.DoubleSide, depthWrite: false });
 for (const [w, h, y, z] of [[0.1, GOAL.H + 0.1, GOAL.H / 2, -GOAL.HW], [0.1, GOAL.H + 0.1, GOAL.H / 2, GOAL.HW], [GOAL.HW * 2 + 0.1, 0.1, GOAL.H, 0], [GOAL.HW * 2 + 0.1, 0.05, 0.025, 0]]) {
   const m = gfxAdd(new THREE.Mesh(new THREE.PlaneGeometry(w, h), gfxFrameMat));
   m.material = gfxFrameMat;
@@ -237,8 +237,93 @@ gfxTarget.children.forEach((m) => (m.renderOrder = 999));
 goalFx.add(gfxTarget);
 goalFx.visible = false;
 scene.add(goalFx);
+// ---- the red goal lamp on the glass behind each net: dark until a goal, then it
+// flares and a rotating beacon sweeps red light over the end of the rink
+function glowTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.18, 'rgba(255,120,100,0.9)');
+  g.addColorStop(0.45, 'rgba(255,30,20,0.35)');
+  g.addColorStop(1, 'rgba(255,0,0,0)');
+  x.fillStyle = g;
+  x.fillRect(0, 0, 128, 128);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const LAMP_RED = new THREE.Color(0xff1a10);
+const lampGlowTex = glowTexture();
+const beamGeo = new THREE.ConeGeometry(0.55, 3.2, 24, 1, true);
+beamGeo.translate(0, -1.6, 0); // apex at the lamp
+beamGeo.rotateZ(Math.PI / 2); // points along +x
+const goalLamps = [-1, 1].map((s) => {
+  const g = new THREE.Group();
+  g.position.set(s * (RINK.HL + 0.12), RINK.GLASS_END + 0.02, 0);
+  g.scale.setScalar(1.7); // oversized so it reads from the broadcast camera
+  const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.16, 20), new THREE.MeshStandardMaterial({ color: 0x1b1d22, metalness: 0.5, roughness: 0.4 }));
+  housing.position.y = 0.08;
+  g.add(housing);
+  const domeMat = new THREE.MeshStandardMaterial({ color: 0x5a0a08, emissive: LAMP_RED, emissiveIntensity: 0, roughness: 0.15, transparent: true, opacity: 0.92 });
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(0.19, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), domeMat);
+  dome.position.y = 0.16;
+  dome.scale.y = 1.5;
+  g.add(dome);
+  // spinning reflector: two opposed beams, additive so they read as light in the air
+  const spin = new THREE.Group();
+  spin.position.y = 0.27;
+  const beamMat = new THREE.MeshBasicMaterial({ color: LAMP_RED, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  for (const a of [0, Math.PI]) {
+    const b = new THREE.Mesh(beamGeo, beamMat);
+    b.rotation.y = a;
+    spin.add(b);
+  }
+  g.add(spin);
+  const glowMat = new THREE.SpriteMaterial({ map: lampGlowTex, color: 0xffffff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+  const glow = new THREE.Sprite(glowMat);
+  glow.position.y = 0.3;
+  glow.scale.setScalar(1.6);
+  g.add(glow);
+  g.traverse((o) => (o.renderOrder = o.isSprite || o.material === beamMat ? 997 : 0));
+  scene.add(g);
+  return { s, g, domeMat, spin, beamMat, glowMat, glow };
+});
+// one red light shared by both lamps (always in the scene, so switching it on doesn't
+// recompile every material); it hangs just in front of the lit lamp
+const lampLight = new THREE.PointLight(0xff2010, 0, 22, 1.6);
+scene.add(lampLight);
+let lampT = 0;
+let lampSide = 1;
+function startGoalLamp(s) {
+  lampSide = s;
+  lampT = 5;
+}
+function updateGoalLamp(dt, t) {
+  lampT = Math.max(0, lampT - dt);
+  const on = lampT > 0 ? Math.min(1, (5 - lampT) / 0.12) * Math.min(1, lampT / 0.6) : 0;
+  for (const L of goalLamps) {
+    const k = L.s === lampSide ? on : 0;
+    L.spin.visible = k > 0;
+    L.glow.visible = k > 0;
+    L.domeMat.emissiveIntensity = k * 3.2;
+    if (k <= 0) continue;
+    const ang = t * 9; // ~1.4 turns a second, like a beacon
+    L.spin.rotation.y = ang;
+    // the beam flashes toward the rink each time a reflector sweeps past it
+    const face = Math.pow(Math.abs(Math.cos(ang + (L.s > 0 ? 0 : Math.PI) )), 6);
+    L.beamMat.opacity = k * (0.18 + 0.22 * face);
+    L.glowMat.opacity = k * (0.65 + 0.35 * face);
+    L.glow.scale.setScalar(1.4 + 1.6 * face * k);
+  }
+  lampLight.intensity = on * (14 + 30 * Math.pow(Math.abs(Math.cos(t * 9)), 6));
+  lampLight.position.set(lampSide * (RINK.HL - 1.5), RINK.GLASS_END - 0.3, 0);
+}
+
 let goalFxT = 0;
 function startGoalFx(e) {
+  startGoalLamp(e.side || 1);
   const s = e.side || 1;
   goalFx.position.set(s * (RINK.GOAL_X - 0.01), 0, 0);
   // planes face the rink
@@ -1564,6 +1649,7 @@ function frame(now) {
   updateMarker(now / 1000);
   updateAimTarget(now / 1000);
   updateGoalFx(dt, now / 1000);
+  updateGoalLamp(dt, now / 1000);
   // replays play back in slow motion, so the net wobbles at the replay's pace
   arena.updateNets(game ? game.puck : null, game && game.replay.active ? dt * (game.replay.rate || 1) : dt);
   updateNameTags();
