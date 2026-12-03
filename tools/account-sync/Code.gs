@@ -1,10 +1,12 @@
-// Puck Bros account sync: paste this into the Google Sheet's Apps Script
-// (Extensions -> Apps Script), then Deploy -> New deployment -> Web app,
+// Puck Bros account sync. Deploy -> New deployment -> Web app,
 // Execute as: Me, Who has access: Anyone. Put the web app URL in
 // js/core/config.js (ACCOUNT_SYNC_URL).
 //
 // The game posts { accounts: [ {email, name, ...stats} ] }. Each account is one
 // row, keyed by email; a newer post updates the row in place.
+
+// the Puck Bros Accounts sheet; change it to use another sheet
+var SHEET_ID = '1BCAtCoJAkEJrElHb51oMqdzGmMmW-PMIpgKn7KUuG8A';
 
 var COLS = ['email', 'name', 'created', 'updated', 'tokens', 'earned', 'owned', 'stick', 'games', 'wins', 'losses',
   'time', 'goals', 'assists', 'shots', 'saves', 'hits', 'drillRuns', 'golds', 'drills'];
@@ -22,7 +24,7 @@ function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheets()[0];
+    var sheet = SpreadsheetApp.openById(SHEET_ID).getSheets()[0];
     if (sheet.getLastRow() === 0) sheet.appendRow(COLS);
     var last = sheet.getLastRow();
     var emails = last > 1 ? sheet.getRange(2, 1, last - 1, 1).getValues().map(function (r) { return String(r[0]).toLowerCase(); }) : [];

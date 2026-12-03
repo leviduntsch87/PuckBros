@@ -55,7 +55,7 @@ Accounts are stored per browser, so the portal shows the accounts on the device 
 Out of the box, accounts stay on each device. To collect every new account in one place automatically, connect the game to a Google Sheet:
 
 1. Open the Google Sheet that will hold the accounts. Its first row needs these headers: `email, name, created, updated, tokens, earned, owned, stick, games, wins, losses, time, goals, assists, shots, saves, hits, drillRuns, golds, drills`.
-2. Click **Extensions → Apps Script**, replace the code with `tools/account-sync/Code.gs`, and save.
+2. Click **Extensions → Apps Script**, replace the code with `tools/account-sync/Code.gs`, set `SHEET_ID` in it to your sheet's ID (the long part of the sheet's URL), and save.
 3. Click **Deploy → New deployment**, choose **Web app**, set *Execute as* to **Me** and *Who has access* to **Anyone**, then **Deploy** and allow access.
 4. Copy the web app URL (`https://script.google.com/macros/s/…/exec`) into `ACCOUNT_SYNC_URL` in `js/core/config.js` and publish the game.
 
