@@ -1063,6 +1063,7 @@ export class Game {
     this.acc += Math.min(dt, 0.1);
     while (this.acc >= STEP) {
       this.acc -= STEP;
+      this.savePrev();
       this.physicsStep(STEP);
     }
 
@@ -1091,7 +1092,9 @@ export class Game {
     if (this.state === 'so_attempt') this.updateAttempt(dt);
 
     this.processEvents();
-    this.updateVisuals(dt);
+    // draw everything part-way between the last two physics steps, so motion is
+    // smooth whatever the screen's refresh rate
+    this.updateVisuals(dt, this.acc / STEP);
     this.replay.record();
   }
 
@@ -1466,15 +1469,65 @@ export class Game {
     this.events.length = 0;
   }
 
-  updateVisuals(dt) {
-    for (const s of this.skaters) s.model.update(s, dt, this.time);
-    for (const g of this.goalies) g.model.update(g, dt, this.time);
+  // remember where everything was before a physics step (for interpolated drawing)
+  savePrev() {
+    for (const e of this.skaters) {
+      e.px = e.x;
+      e.pz = e.z;
+      e.pf = e.facing;
+    }
+    for (const e of this.goalies) {
+      e.px = e.x;
+      e.pz = e.z;
+      e.pf = e.facing;
+    }
+    const p = this.puck;
+    p.px = p.x;
+    p.py = p.y;
+    p.pz = p.z;
+  }
+
+  // alpha < 1 draws each body between its previous and current physics state.
+  // The drawn position is kept in rx/rz (the camera follows it too).
+  updateVisuals(dt, alpha = 1) {
+    const lerpBody = (e, fn) => {
+      const ok = alpha < 1 && e.px !== undefined && Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) < 1.5;
+      if (!ok) {
+        e.rx = e.x;
+        e.rz = e.z;
+        fn();
+        return;
+      }
+      const x = e.x;
+      const z = e.z;
+      const f = e.facing;
+      e.x = e.rx = e.px + (x - e.px) * alpha;
+      e.z = e.rz = e.pz + (z - e.pz) * alpha;
+      e.facing = e.pf + Math.atan2(Math.sin(f - e.pf), Math.cos(f - e.pf)) * alpha;
+      fn();
+      e.x = x;
+      e.z = z;
+      e.facing = f;
+    };
+    for (const s of this.skaters) lerpBody(s, () => s.model.update(s, dt, this.time));
+    for (const g of this.goalies) lerpBody(g, () => g.model.update(g, dt, this.time));
     const p = this.puck;
     const pm = this.puckModel;
-    pm.group.position.set(p.x, p.y, p.z);
+    let qx = p.x;
+    let qy = p.y;
+    let qz = p.z;
+    if (alpha < 1 && p.px !== undefined && Math.abs(p.x - p.px) + Math.abs(p.z - p.pz) < 1.5) {
+      qx = p.px + (p.x - p.px) * alpha;
+      qy = p.py + (p.y - p.py) * alpha;
+      qz = p.pz + (p.z - p.pz) * alpha;
+    }
+    p.rx = qx;
+    p.ry = qy;
+    p.rz = qz;
+    pm.group.position.set(qx, qy, qz);
     pm.group.rotation.y = p.rot;
     pm.group.visible = !(this.state === 'so_wait') && !(this.drill && this.drill.noPuck);
-    pm.shadow.position.set(p.x, 0.004, p.z);
+    pm.shadow.position.set(qx, 0.004, qz);
     pm.shadow.visible = p.y > 0.05;
     pm.ring.visible = !p.goalieHolder;
   }

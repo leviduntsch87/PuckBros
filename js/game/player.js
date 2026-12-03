@@ -79,10 +79,11 @@ export class Skater {
   }
 
   teleport(x, z, facing) {
-    this.x = x;
-    this.z = z;
+    this.x = this.px = x;
+    this.z = this.pz = z;
     this.vx = this.vz = 0;
-    this.facing = facing;
+    this.facing = this.pf = facing;
+    this.turnVel = 0;
     this.charge = 0;
     this.queuedShot = null;
     this.sweep = null;
@@ -180,9 +181,15 @@ export class Skater {
         } else {
           const turnRate = lerp(11, 3.3, clamp(speed / SKATER.SPRINT, 0, 1)) * (sprinting ? 0.88 : 1) * sk.agility;
           const prevFacing = this.facing;
-          this.facing = rotateToward(this.facing, desired, turnRate * dt);
-          this.anim.twist = lerp(this.anim.twist, clamp(angleTo(prevFacing, this.facing) / dt * 0.06, -0.35, 0.35), 0.2);
-          // edges carve the velocity toward the blade direction
+          // turn with momentum: the body eases into a turn and eases out as it lines
+          // up, rather than snapping round at a fixed rate
+          const err = angleTo(this.facing, desired);
+          const wantRate = clamp(err * 20, -turnRate, turnRate);
+          this.turnVel = lerp(this.turnVel || 0, wantRate, 1 - Math.exp(-dt * 30));
+          this.facing = wrapAngle(this.facing + this.turnVel * dt);
+          this.anim.twist = lerp(this.anim.twist, clamp(angleTo(prevFacing, this.facing) / dt * 0.06, -0.35, 0.35), 1 - Math.exp(-dt * 24));
+          // edges carve the velocity toward the blade direction, quickly at first and
+          // gently as the two line up
           if (speed > 0.2) {
             const d = angleTo(velAngle, this.facing);
             const maxCarve = (2.4 + 5 / (1 + speed * 0.35)) * dt;
@@ -197,18 +204,23 @@ export class Skater {
           const fwd = this.vx * fx + this.vz * fz;
           const target = maxF * mag;
           if (fwd < target) {
-            const acc = (sprinting ? 7.6 : 5.8) * sk.accel * (1 - 0.65 * Math.max(0, fwd) / maxF);
+            // strides push hard from low speed and taper off smoothly into top speed
+            const taper = clamp((target - fwd) / 1.1, 0, 1);
+            const acc = (sprinting ? 7.6 : 5.8) * sk.accel * (1 - 0.65 * Math.max(0, fwd) / maxF) * (0.25 + 0.75 * taper);
             this.vx += fx * acc * dt;
             this.vz += fz * acc * dt;
             this.anim.accel = Math.min(1, this.anim.accel + dt * 6);
-          } else if (fwd > target + 0.6) {
-            this.vx -= fx * 1.6 * dt;
-            this.vz -= fz * 1.6 * dt;
+          } else if (fwd > target + 0.3) {
+            // over speed (let off sprint): coast down gently
+            const k = clamp((fwd - target - 0.3) / 1.5, 0, 1);
+            this.vx -= fx * 1.6 * k * dt;
+            this.vz -= fz * 1.6 * k * dt;
           }
           this.anim.stride += (1.2 + Math.min(speed, 9) * 0.95 * (sprinting ? 1.1 : 1)) * dt;
         }
       } else {
-        this.anim.twist *= 0.9;
+        this.turnVel = (this.turnVel || 0) * Math.exp(-dt * 12);
+        this.anim.twist *= Math.exp(-dt * 12);
         // glide, slowly recover stride to neutral
         this.anim.stride += Math.min(speed, 3) * 0.2 * dt;
       }

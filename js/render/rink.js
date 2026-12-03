@@ -76,23 +76,55 @@ function makeIceTexture(renderer) {
 
   // base ice with a subtle cool gradient
   const grad = ctx.createRadialGradient(W / 2, H / 2, 50, W / 2, H / 2, W * 0.6);
-  grad.addColorStop(0, '#f7fbff');
-  grad.addColorStop(1, '#e4eef7');
+  grad.addColorStop(0, '#e9f1f8');
+  grad.addColorStop(0.55, '#d9e5ef');
+  grad.addColorStop(1, '#bccbd9');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  // skate scratches
-  ctx.strokeStyle = 'rgba(160,185,210,0.10)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 1400; i++) {
+  // patchy ice: clearer (slightly greyer) areas and milky ones
+  for (let i = 0; i < 260; i++) {
     const x = Math.random() * W;
     const y = Math.random() * H;
-    const a = Math.random() * Math.PI;
-    const l = 10 + Math.random() * 60;
+    const r = 20 + Math.random() * 110;
+    const g2 = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const clear = Math.random() < 0.5;
+    g2.addColorStop(0, clear ? 'rgba(175,195,215,0.10)' : 'rgba(255,255,255,0.16)');
+    g2.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // skate strides: long shallow arcs, busiest through the middle of the ice
+  for (let i = 0; i < 4200; i++) {
+    const busy = Math.random() < 0.6;
+    const x = busy ? W / 2 + (Math.random() - 0.5) * W * 0.85 : Math.random() * W;
+    const y = busy ? H / 2 + (Math.random() - 0.5) * H * 0.7 : Math.random() * H;
+    const a = (Math.random() - 0.5) * 1.2 + (Math.random() < 0.75 ? 0 : Math.PI / 2);
+    const l = m(1.2 + Math.random() * 3.5);
+    const bend = (Math.random() - 0.5) * l * 0.35;
+    const dark = Math.random() < 0.5;
+    ctx.strokeStyle = dark ? `rgba(120,150,185,${0.14 + Math.random() * 0.14})` : `rgba(255,255,255,${0.35 + Math.random() * 0.35})`;
+    ctx.lineWidth = dark ? 1 : 1.5;
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + 6, y + Math.sin(a) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l);
+    ctx.quadraticCurveTo(x + Math.cos(a) * l * 0.5 - Math.sin(a) * bend, y + Math.sin(a) * l * 0.5 + Math.cos(a) * bend, x + Math.cos(a) * l, y + Math.sin(a) * l);
     ctx.stroke();
+  }
+  // hockey-stop sprays: short fans of white shavings
+  for (let i = 0; i < 90; i++) {
+    const x = W * 0.08 + Math.random() * W * 0.84;
+    const y = H * 0.1 + Math.random() * H * 0.8;
+    const a = Math.random() * Math.PI * 2;
+    for (let k = 0; k < 14; k++) {
+      const aa = a + (Math.random() - 0.5) * 0.6;
+      const l = m(0.3 + Math.random() * 0.6);
+      ctx.strokeStyle = `rgba(255,255,255,${0.25 + Math.random() * 0.3})`;
+      ctx.lineWidth = 1 + Math.random() * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(aa) * l, y + Math.sin(aa) * l);
+      ctx.stroke();
+    }
   }
 
   const RED = '#c8102e';
@@ -199,10 +231,176 @@ function makeIceTexture(renderer) {
   ctx.strokeStyle = RED;
   ctx.stroke();
 
+  // snow scraped up along the boards and piled in the corners
+  ctx.save();
+  const pts = roundedRectPoints(RINK.HL, RINK.HW, RINK.CR, 30);
+  ctx.beginPath();
+  pts.forEach(([x, z], i) => (i ? ctx.lineTo(px(x), pz(z)) : ctx.moveTo(px(x), pz(z))));
+  ctx.closePath();
+  ctx.clip();
+  for (let pass = 0; pass < 3; pass++) {
+    ctx.beginPath();
+    pts.forEach(([x, z], i) => (i ? ctx.lineTo(px(x), pz(z)) : ctx.moveTo(px(x), pz(z))));
+    ctx.closePath();
+    ctx.strokeStyle = `rgba(255,255,255,${[0.5, 0.28, 0.14][pass]})`;
+    ctx.lineWidth = m([0.35, 0.9, 1.8][pass]);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 500; i++) {
+    const [x, z] = pts[Math.floor(Math.random() * pts.length)];
+    const k = 1 - Math.random() * 0.06;
+    const r = m(0.1 + Math.random() * 0.45);
+    const g3 = ctx.createRadialGradient(px(x * k), pz(z * k), 0, px(x * k), pz(z * k), r);
+    g3.addColorStop(0, 'rgba(255,255,255,0.35)');
+    g3.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g3;
+    ctx.fillRect(px(x * k) - r, pz(z * k) - r, r * 2, r * 2);
+  }
+  ctx.restore();
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   return tex;
+}
+
+// Fine ice surface, tiled every few metres: blade grooves (normal map) and how
+// glossy or frosted each spot is (roughness map, green channel).
+function makeIceDetail(renderer) {
+  const N = 1024;
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = 'rgb(128,128,128)';
+  ctx.fillRect(0, 0, N, N);
+  const wrapDraw = (fn) => {
+    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
+      ctx.save();
+      ctx.translate(ox, oy);
+      fn();
+      ctx.restore();
+    }
+  };
+  // grooves cut by skate blades: long, shallow, slightly curved
+  for (let i = 0; i < 900; i++) {
+    const x = Math.random() * N;
+    const y = Math.random() * N;
+    const a = (Math.random() - 0.5) * 1.4 + (Math.random() < 0.7 ? 0 : Math.PI / 2);
+    const l = 60 + Math.random() * 420;
+    const bend = (Math.random() - 0.5) * l * 0.3;
+    const deep = Math.random();
+    wrapDraw(() => {
+      ctx.strokeStyle = `rgba(${deep < 0.15 ? 40 : 90},${deep < 0.15 ? 40 : 90},${deep < 0.15 ? 40 : 90},${0.35 + deep * 0.4})`;
+      ctx.lineWidth = deep < 0.15 ? 2.2 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + Math.cos(a) * l * 0.5 - Math.sin(a) * bend, y + Math.sin(a) * l * 0.5 + Math.cos(a) * bend, x + Math.cos(a) * l, y + Math.sin(a) * l);
+      ctx.stroke();
+    });
+  }
+  const hgt = ctx.getImageData(0, 0, N, N).data;
+
+  // roughness: glossy base, frosty blotches, and the grooves catch light
+  const rc = document.createElement('canvas');
+  rc.width = rc.height = N;
+  const rx = rc.getContext('2d');
+  rx.fillStyle = 'rgb(0,26,0)';
+  rx.fillRect(0, 0, N, N);
+  for (let i = 0; i < 50; i++) {
+    const x = Math.random() * N;
+    const y = Math.random() * N;
+    const r = 40 + Math.random() * 180;
+    const frost = Math.random() < 0.3;
+    const v = frost ? 110 + Math.random() * 60 : 0;
+    const a = frost ? 0.4 : 0.7;
+    for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) {
+      const g = rx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+      g.addColorStop(0, `rgba(0,${v},0,${a})`);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      rx.fillStyle = g;
+      rx.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+    }
+  }
+  const rough = rx.getImageData(0, 0, N, N);
+  const rd = rough.data;
+
+  // normals from the groove height field (wrapping), and grooves are rougher
+  const nd = new Uint8Array(N * N * 4);
+  const H = (x, y) => hgt[(((y + N) % N) * N + ((x + N) % N)) * 4] / 255;
+  const S = 3.0;
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const dx = (H(x + 1, y) - H(x - 1, y)) * S;
+      const dy = (H(x, y + 1) - H(x, y - 1)) * S;
+      const l = Math.hypot(dx, dy, 1);
+      const i = (y * N + x) * 4;
+      nd[i] = (-dx / l) * 127 + 128;
+      nd[i + 1] = (-dy / l) * 127 + 128;
+      nd[i + 2] = (1 / l) * 127 + 128;
+      nd[i + 3] = 255;
+      const groove = 1 - H(x, y) / 0.502;
+      if (groove > 0) rd[i + 1] = Math.min(255, rd[i + 1] + groove * 260);
+    }
+  }
+  rx.putImageData(rough, 0, 0);
+  const normalMap = new THREE.DataTexture(nd, N, N, THREE.RGBAFormat);
+  normalMap.wrapS = normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.generateMipmaps = true;
+  normalMap.minFilter = THREE.LinearMipmapLinearFilter;
+  normalMap.magFilter = THREE.LinearFilter;
+  normalMap.needsUpdate = true;
+  const roughMap = new THREE.CanvasTexture(rc);
+  roughMap.wrapS = roughMap.wrapT = THREE.RepeatWrapping;
+  const an = renderer.capabilities.getMaxAnisotropy();
+  normalMap.anisotropy = roughMap.anisotropy = an;
+  normalMap.channel = roughMap.channel = 1;
+  return { normalMap, roughMap };
+}
+
+// A simple arena for the ice to reflect: dark bowl, bright light banks in the roof
+// and round the upper stands, a white band of boards.
+function makeArenaEnv(renderer) {
+  const env = new THREE.Scene();
+  env.background = new THREE.Color(0x0c0f16);
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(50, 32, 16), new THREE.MeshBasicMaterial({ color: 0x0e121b, side: THREE.BackSide }));
+  env.add(shell);
+  const bright = new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 9, 8.4) });
+  // roof light banks
+  for (let i = -3; i <= 3; i++) {
+    const bank = new THREE.Mesh(new THREE.BoxGeometry(46, 0.6, 2.2), bright);
+    bank.position.set(0, 30, i * 7);
+    env.add(bank);
+  }
+  // rings of lights round the bowl at the heights the game camera sees reflected
+  for (const [h, n, w] of [[10, 20, 4.5], [19, 16, 6], [27, 12, 7]]) {
+    for (let i = 0; i < n; i++) {
+      const a = ((i + (h % 2) * 0.5) / n) * Math.PI * 2;
+      const l = new THREE.Mesh(new THREE.BoxGeometry(w, 1.4, 0.4), bright);
+      l.position.set(Math.cos(a) * 40, h, Math.sin(a) * 28);
+      l.lookAt(0, 0, 0);
+      env.add(l);
+    }
+  }
+  // crowd: a dim band of mixed colours
+  const crowd = new THREE.Mesh(
+    new THREE.CylinderGeometry(44, 40, 12, 48, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0x1c1a28, side: THREE.BackSide })
+  );
+  crowd.scale.set(1, 1, 0.72);
+  crowd.position.y = 6;
+  env.add(crowd);
+  // boards and glass
+  const boards = new THREE.Mesh(
+    new THREE.CylinderGeometry(36, 36, 1.1, 48, 1, true),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(0.55, 0.56, 0.6), side: THREE.BackSide })
+  );
+  boards.scale.set(1, 1, 0.5);
+  boards.position.y = 0.55;
+  env.add(boards);
+  const pm = new THREE.PMREMGenerator(renderer);
+  const rt = pm.fromScene(env, 0.02);
+  pm.dispose();
+  return rt.texture;
 }
 
 function makeAdTexture() {
@@ -242,23 +440,38 @@ function makeNetTexture() {
   // faint haze between the strands: from a distance a real net reads as a soft white veil
   ctx.fillStyle = 'rgba(255,255,255,0.1)';
   ctx.fillRect(0, 0, 256, 256);
-  ctx.strokeStyle = 'rgba(250,250,246,1)';
-  ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  for (let i = 0; i <= n; i++) {
-    const p = i * step;
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, 256);
-    ctx.moveTo(0, p);
-    ctx.lineTo(256, p);
-    ctx.stroke();
-  }
-  ctx.fillStyle = 'rgba(255,255,255,1)';
+  // thick braided cord: a grey edge, a white core and a bright twist highlight
+  const strands = (width, style, dash) => {
+    ctx.strokeStyle = style;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.setLineDash(dash || []);
+    for (let i = 0; i <= n; i++) {
+      const p = i * step;
+      ctx.beginPath();
+      ctx.moveTo(p, -8);
+      ctx.lineTo(p, 264);
+      ctx.moveTo(-8, p);
+      ctx.lineTo(264, p);
+      ctx.stroke();
+    }
+  };
+  strands(17, 'rgba(150,152,150,1)');
+  strands(13, 'rgba(236,236,232,1)');
+  strands(4, 'rgba(255,255,255,1)', [5, 6]);
+  ctx.setLineDash([]);
+  // knots where the cords cross
   for (let i = 0; i <= n; i++) {
     for (let j = 0; j <= n; j++) {
+      const x = i * step;
+      const y = j * step;
+      ctx.fillStyle = 'rgba(150,152,150,1)';
       ctx.beginPath();
-      ctx.arc(i * step, j * step, 6.5, 0, Math.PI * 2);
+      ctx.arc(x, y, 12.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(244,244,240,1)';
+      ctx.beginPath();
+      ctx.arc(x - 1, y - 1, 10, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -691,9 +904,29 @@ export function buildRink(scene, renderer) {
   for (let i = 0; i < uvAttr.count; i++) {
     uvAttr.setXY(i, (posAttr.getX(i) + RINK.HL) / (2 * RINK.HL), (posAttr.getY(i) + RINK.HW) / (2 * RINK.HW));
   }
+  // second uv set tiling every 2.4 m for the fine surface detail
+  const TILE = 2.4;
+  const uv1 = new Float32Array(posAttr.count * 2);
+  for (let i = 0; i < posAttr.count; i++) {
+    uv1[i * 2] = posAttr.getX(i) / TILE;
+    uv1[i * 2 + 1] = posAttr.getY(i) / TILE;
+  }
+  iceGeo.setAttribute('uv1', new THREE.BufferAttribute(uv1, 2));
+  const detail = makeIceDetail(renderer);
   const ice = new THREE.Mesh(
     iceGeo,
-    new THREE.MeshStandardMaterial({ map: makeIceTexture(renderer), roughness: 0.12, metalness: 0.05 })
+    new THREE.MeshStandardMaterial({
+      map: makeIceTexture(renderer),
+      // a touch under full white so the light reflections and skate marks read
+      color: 0xc9d3dd,
+      roughness: 0.55, // scaled by the roughness map: glossy ~0.05, frosted ~0.45
+      roughnessMap: detail.roughMap,
+      normalMap: detail.normalMap,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      metalness: 0.0,
+      envMap: makeArenaEnv(renderer),
+      envMapIntensity: 0.5,
+    })
   );
   ice.rotation.x = -Math.PI / 2;
   ice.receiveShadow = true;

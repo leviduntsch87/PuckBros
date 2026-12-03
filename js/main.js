@@ -1309,8 +1309,11 @@ function updateCamera(dt) {
     tgtPos.set(Math.sin(t) * 34, 16, Math.cos(t) * 26);
     tgtLook.set(0, 0, 0);
   } else {
-    const p = game.puck;
-    const c = game.controlled;
+    // follow where things are drawn (interpolated between physics steps)
+    const rp = (e) => ({ x: e.rx !== undefined ? e.rx : e.x, z: e.rz !== undefined ? e.rz : e.z });
+    const p = rp(game.puck);
+    const c0 = game.controlled;
+    const c = c0 ? Object.assign(rp(c0), { visible: c0.visible, isGoalie: c0.isGoalie, netSide: c0.netSide }) : null;
     // drills without a puck in play (speed lap) follow the skater instead
     const pw = game.drill && game.drill.noPuck ? 0 : 0.65;
     const fxp = c && c.visible ? p.x * pw + c.x * (1 - pw) : p.x;
@@ -1576,4 +1579,4 @@ function frame(now) {
 requestAnimationFrame(frame);
 
 // for debugging / automated tests
-window.__puck = { get game() { return game; }, get party() { return party; }, startGame, settings, setCam: (m) => { camMode = m; }, camOverride: (o) => { camOverride = o; }, render: () => { updateCamera(0.016); renderer.render(scene, camera); } };
+window.__puck = { get game() { return game; }, get party() { return party; }, startGame, settings, setCam: (m) => { camMode = m; }, camOverride: (o) => { camOverride = o; }, get scene() { return scene; }, render: () => { updateCamera(0.016); renderer.render(scene, camera); } };
