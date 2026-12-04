@@ -40,6 +40,16 @@ There is also free practice as a shooter (unlimited pucks against the goalie) or
 - **Friends:** the friends bar sits under the six tiles on the PLAY screen. Every account gets a 7-character friend code; share it, or type a friend's code and press ADD, or press **+ friend** next to anyone on a leaderboard. Each friend shows as online or "seen x ago", with their time played and goals.
 - **How it works:** each account has its own signing key, and the friend code is made from it. The game publishes a signed card (player name, stick and stats; never the email or password) on the same public message servers used for online parties, and every game listens for all cards. A card that isn't properly signed is ignored, and if someone overwrites a real card, the next game that sees it puts the genuine one back. Players can leave the public boards in Settings → Gameplay → "Show me on public leaderboards".
 
+## Moving to a new web address
+Saved games live in each player's browser for one exact web address, so moving the game would normally reset everyone. To avoid that, the old address keeps a small forwarding page (`bridge/`). Anyone who opens an old link is sent to the new address, and their accounts, tokens, sticks, stats, friends, keybinds and settings come with them automatically. The data travels in the link's `#fragment`, which never reaches a server, and the new site wipes it from the address bar as soon as it has been read (`js/core/migrate.js`). If the player already has data on the new address, nothing is lost: accounts that exist in both keep the copy with more time played, and friends lists are combined.
+
+To move to `https://puckbros.github.io/`:
+1. Create a free GitHub organization called `puckbros`.
+2. Transfer this repository to it, rename it `puckbros.github.io`, and turn on Pages for the game branch.
+3. In the old account, create a new public repository called `PuckBros` with the four files from `bridge/` (`index.html`, `admin.html`, `404.html`, `move.js`) and turn on Pages for it.
+
+For a different address, change `NEW_SITE` at the top of `bridge/move.js`. It is hard-coded on purpose, so a link can't redirect anyone's data elsewhere.
+
 ## Admin portal
 
 Open **`admin.html`** (e.g. http://localhost:8000/admin.html, or `/admin.html` on your GitHub Pages site). Sign in with your admin key (`puck-xxxx-xxxx-xxxx-xxxx`).

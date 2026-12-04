@@ -1,3 +1,4 @@
+import './core/migrate.js'; // must run first: brings saved data over from the old web address
 import * as THREE from '../vendor/three.module.js';
 import { RINK, GOAL, TEAMS, clamp } from './core/constants.js';
 import { buildRink, roundedRectPoints } from './render/rink.js';

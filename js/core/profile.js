@@ -5,6 +5,7 @@
 // have accounts on the same computer, and the leaderboards rank all of them.
 // Without signing in you play as a Guest, whose progress is also kept here.
 
+import './migrate.js'; // finish any move from the old web address before reading saved accounts
 import { STICKS, stickById } from './gear.js';
 import { syncAccount, syncEnabled, listenForAdmin, warmSync } from './sync.js';
 

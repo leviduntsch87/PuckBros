@@ -1,6 +1,8 @@
 // Rebindable keyboard controls. Each action has two slots (main + alt),
 // saved in localStorage so the player's layout sticks between visits.
 
+import './migrate.js'; // finish any move from the old web address before reading saved keys
+
 const STORE = 'puckbros.keys.v1';
 
 export const ACTIONS = [

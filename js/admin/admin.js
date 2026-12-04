@@ -6,6 +6,7 @@
 // its accounts (see js/core/sync.js) that only the admin key can open.
 // Password hashes are never shown.
 
+import '../core/migrate.js'; // must run first: brings saved data over from the old web address
 import { TEAMS, FIRST_NAMES, LAST_NAMES } from '../core/constants.js';
 import { STICKS, stickById } from '../core/gear.js';
 import { DRILLS } from '../game/drills.js';
